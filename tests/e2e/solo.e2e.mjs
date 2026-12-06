@@ -178,6 +178,36 @@ test('costs: missing prices, bill, split rule, finish writes History', async () 
   await page.getByText('All paid.', { exact: true }).waitFor();
 });
 
+test('guest profile: order for a guest, fix a line, order it, settle with a pay deck', async () => {
+  await menu(page, 'Group');
+  await button(page, 'Add a person').click();
+  await dialog(page).getByRole('button', { name: /^Add and order as/ }).click();
+  await page.locator('.acting').waitFor();
+  await button(page, 'Add one Biriyani').click();
+  await nav(page, 'Order');
+  await page.getByText(/1 × Biriyani/).first().waitFor();
+  await button(page, 'Tap instead').click();
+  await page.locator('.tag', { hasText: 'Prepared' }).waitFor();
+  await page.locator('.readout .chip').first().click();
+  await dialog(page).getByLabel('Quantity').fill('2');
+  await dialog(page).getByRole('button', { name: 'Save change' }).click();
+  await page.getByText(/2 × Biriyani/).first().waitFor();
+  await button(page, 'Tap instead').click();
+  await page.getByText('Batch 1 · ordered').waitFor();
+  await button(page, 'Tap instead').click();
+  await page.getByRole('heading', { name: 'Pay', exact: true }).waitFor();
+  await page.locator('.pay-card .pay-amount').waitFor();
+  await page.getByRole('button', { name: /^Mark .* paid$/ }).click();
+  await page.getByText('Everyone has paid.').waitFor();
+  await nav(page, 'Order');
+  await page.getByText(/^Activity \(/).click();
+  await page.getByText(/ordered batch 1/).first().waitFor();
+  await nav(page, 'Costs');
+  await button(page, 'Finish').click();
+  await dialog(page).getByRole('button', { name: 'Finish', exact: true }).click();
+  await toast('Saved to History.');
+});
+
 test('settings: profile, UPI validation, currency, theme, export, update check', async () => {
   await menu(page, 'Settings');
   await page.getByLabel('Name', { exact: true }).fill('Anu K');

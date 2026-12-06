@@ -278,7 +278,7 @@ class App extends Component {
   // Payer side: the orderer has no UPI ID yet. Scan their UPI QR; they approve it.
   upiScanCard(v) {
     const s = v.state, c = s.group.currency, payee = s.members.find(m => m.id === payeeId(s));
-    if (!payee || payee.id === v.identity.id || payee.upi || !upiCurrency(c) || s.group.status !== 'settling') return null;
+    if (!payee || payee.id === v.identity.id || payee.upi || !upiCurrency(c)) return null;
     const waiting = s.upiProposals?.some(x => x.forId === payee.id);
     return html`<aside class="banner info scan-upi" aria-labelledby="scan-upi-title"><${Icon} name="rupee"/><div><h3 id="scan-upi-title">${t('upiScanTitle', payee.name)}</h3>
       <p>${t(waiting ? 'upiScanWaiting' : 'upiScanBody', payee.name)}</p>
@@ -402,6 +402,7 @@ class App extends Component {
     const readout = (list, batch) => html`<ul class="readout">${grouped(list, s).map(g => html`<li key=${g.key}>${leader(html`<span class="big">${g.qty} × ${g.name}${g.note && ` — ${g.note}`}</span>`, money(g.total, c))}
       <div class="who">${g.who.map(l => fixable(batch) ? html`<button class="chip" onClick=${() => this.open({ kind: 'fix', batch, memberId: l.memberId, itemId: l.itemId })}>${nameOf(s, l.memberId)} ×${l.qty}</button>` : html`<span class="chip">${nameOf(s, l.memberId)} ×${l.qty}</span>`)}</div></li>`)}</ul>`;
     return html`<section>${heading(t('order'))}
+      ${this.upiScanCard(v)}
       ${status === 'settling' && html`<p class="banner warning"><${Icon} name="rupee"/><span>${t('settlingBanner')}</span><button class="quiet" onClick=${() => this.go('costs')}>${t('costs')}</button></p>`}
       ${batches.length > 0 && html`<section><h2>${t('orderedTitle')}</h2>${batches.map(n => html`<div class="batch-card" key=${n}><h3>${t('orderedBatch', n)}</h3>${readout(s.round.ordered.filter(l => l.batch === n), n)}</div>`)}</section>`}
       ${status !== 'settling' && html`<section><h2>${t('queueTitle', s.round.batch)}${status === 'locked' && html` · <span class="tag"><${Icon} name="lock" size=${14}/> ${t('preparedTag')}</span>`}</h2>
@@ -409,7 +410,7 @@ class App extends Component {
           : status === 'locked' ? html`<p class="muted">${t(orderer ? 'readoutHelp' : 'preparedNote')}</p>${readout(s.picks.map(p => ({ ...p, price: s.menu.find(i => i.id === p.itemId)?.price || 0 })), 0)}`
           : html`<ul class="pile">${s.picks.map(p => html`<li key=${`${p.memberId}:${p.itemId}:${p.qty}:${p.note}`}>${leader(`${nameOf(s, p.memberId)} · ${p.qty} × ${s.menu.find(i => i.id === p.itemId)?.name}${p.note ? ` (${p.note})` : ''}`, money(p.qty * (s.menu.find(i => i.id === p.itemId)?.price || 0), c))}</li>`)}</ul>`}
         ${!orderer && status === 'open' && html`<p class="muted">${t('queueHelp')}</p>`}
-        ${orderer && status === 'open' && html`<${Slide} label=${t('slidePrepare')} disabled=${!s.picks.length} onDone=${() => this.action('order.lock', {})}/>`}
+        ${orderer && status === 'open' && s.picks.length > 0 && html`<${Slide} label=${t('slidePrepare')} onDone=${() => this.action('order.lock', {})}/>`}
         ${orderer && status === 'locked' && html`<${Slide} label=${t('slideTook')} onDone=${() => this.action('order.confirm', {}, t('batchOrdered'))}/><button class="quiet" onClick=${() => this.action('order.unlock', {})}><${Icon} name="unlock"/>${t('backToQueue')}</button>`}
         ${orderer && status === 'open' && !s.picks.length && s.round.ordered.length > 0 && html`<${Slide} label=${t('slideSettle')} onDone=${() => this.action('order.settle', {})}/>`}
       </section>`}
@@ -688,7 +689,7 @@ class App extends Component {
       return html`<${Sheet} title=${t('guestTitle')} onClose=${close}>${error}<div class="stack"><p>${t('guestHelp')}</p>
         <div class="guest-card"><div class="emoji" aria-hidden="true">${GUEST_ANIMALS[d.animal]}</div><strong>${swatch(g, true)} ${name}</strong></div>
         <button class="primary" onClick=${() => submit(async () => { const id = await store.addGuest(d.color, d.animal); this.setState({ actingFor: id }); this.go('picks'); })}>${t('guestAddOrder', name)}</button>
-        <button onClick=${() => this.open({ kind: 'guest', draft: randomGuest(s) })}><${Icon} name="dice"/>${t('guestReroll')}</button><//>`;
+        <button onClick=${() => this.open({ kind: 'guest', draft: randomGuest(s) })}><${Icon} name="dice"/>${t('guestReroll')}</button></div><//>`;
     }
     if (p.kind === 'fix') {
       const list = p.batch === 0 ? s.picks : s.round.ordered;
