@@ -5,7 +5,8 @@ import { start, nav, menu, button, dialog } from './helpers.mjs';
 
 let app, context, page;
 const addSheet = async label => { await button(page, 'Add').click(); await dialog(page).getByRole('button', { name: label, exact: true }).click(); };
-const lock = async () => { await button(page, 'Lock').click(); await dialog(page).getByRole('button', { name: 'Done', exact: true }).click(); await page.getByText('Order locked.', { exact: true }).first().waitFor(); };
+const lock = async () => { await button(page, 'Tap instead').click(); await page.locator('.tag', { hasText: 'Prepared' }).waitFor(); };
+const settle = async () => { await lock(); await button(page, 'Tap instead').click(); await button(page, 'Tap instead').click(); await page.getByText('Settling up. Ordering is closed.').first().waitFor(); };
 const toast = text => page.locator('.toast', { hasText: text }).waitFor();
 before(async () => {
   app = await start();
@@ -143,10 +144,8 @@ test('picks: stepper, notes, quick add, total, Surprise me', async () => {
 
 test('order: receipt lists the picks and notes, copy, lock freezes picks, unlock reopens', async () => {
   await nav(page, 'Order');
-  await page.locator('.receipt, .r-strong', { hasText: 'Biriyani x 1' }).first().waitFor().catch(() => {});
-  await page.getByText(/Biriyani x [12]/).first().waitFor();
-  await page.getByText(/- .*less spicy/).waitFor();
-  await page.getByText('Per-person breakdown', { exact: false }).or(page.getByText('Who picked what')).first().click();
+  await page.getByText(/[12] × Biriyani/).first().waitFor();
+  await page.getByText(/less spicy/).first().waitFor();
   await page.getByRole('button', { name: /^Copy/ }).click();
   await toast('Order copied.');
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Biriyani/);
@@ -154,15 +153,14 @@ test('order: receipt lists the picks and notes, copy, lock freezes picks, unlock
   await nav(page, 'My picks');
   assert.ok(await button(page, 'Add one Biriyani').isDisabled());
   await nav(page, 'Order');
-  await button(page, 'Unlock').click();
-  await dialog(page).getByRole('button', { name: 'Unlock', exact: true }).click();
-  await button(page, 'Lock').waitFor();
+  await button(page, 'Back to the queue').click();
+  await page.getByText('Slide to prepare the order').waitFor();
   await nav(page, 'Costs');
-  await page.getByText('Lock the order first.', { exact: true }).waitFor();
+  await page.getByText('Order or clear the queued items first.', { exact: true }).waitFor();
 });
 
 test('costs: missing prices, bill, split rule, finish writes History', async () => {
-  await nav(page, 'Order'); await lock();
+  await nav(page, 'Order'); await settle();
   await nav(page, 'Costs');
   await page.getByLabel('Bill total (Rs, optional)').fill('400');
   await page.getByLabel('Split extra').selectOption('proportional');

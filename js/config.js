@@ -16,7 +16,7 @@ export function relayServers(dev = {}) {
 export const EXTRA_STUN = ['stun:stun.cloudflare.com:3478', 'stun:stun1.l.google.com:19302'];
 export const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 // Shown in Settings. Bump with the service-worker cache version on release.
-export const APP_VERSION = '2026.11.27-2';
+export const APP_VERSION = '2026.12.06-1';
 // Multi-menu writes require the same protocol on every peer. Storage remains
 // schema 1 with an additive migration; old app versions must not drop menu IDs.
 // v3: menus can record the library place they were imported from.
@@ -24,7 +24,12 @@ export const APP_VERSION = '2026.11.27-2';
 // v5: items carry `popularity`; host/orderer can set prices while locked.
 // v6: members can share a UPI ID (member.upi) so payers can pay the orderer.
 // v7: members propose a UPI ID by scanning someone's UPI QR; the owner approves (upi.propose, upi.decide).
-export const PROTOCOL_VERSION = 7;
+// v8: batches (order.confirm), audit log, guest profiles (guest.add), line.fix, settle phase and payee.
+export const PROTOCOL_VERSION = 8;
+// Guest profiles for people without a phone: a colour and an animal that are easy to say out loud.
+export const GUEST_COLORS = { red: '#d32f2f', orange: '#ef6c00', yellow: '#f9c200', green: '#2e7d32', teal: '#00838f', blue: '#1565c0', purple: '#6a1b9a', pink: '#e91e8c', brown: '#6d4c41', black: '#111111', white: '#ffffff', grey: '#757575' };
+export const GUEST_ANIMALS = { tiger: '🐯', rabbit: '🐰', fox: '🦊', panda: '🐼', lion: '🦁', frog: '🐸', owl: '🦉', bear: '🐻', koala: '🐨', monkey: '🐵', cow: '🐮', pig: '🐷', penguin: '🐧', whale: '🐳', dolphin: '🐬', turtle: '🐢', elephant: '🐘', zebra: '🦓', giraffe: '🦒', camel: '🐫' };
+export const MAX_PEOPLE = 40;
 // A session idle for longer than this is archived to History on the next open.
 export const SESSION_TTL_MS = 60 * 60 * 1000;
 

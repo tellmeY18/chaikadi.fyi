@@ -10,7 +10,7 @@ const ID_RECLAIM_MS = 120000;
 const RECONNECT_WATCHDOG_MS = 10000;
 export const PUBLIC_INTENTS = new Set(['member.rename', 'member.upi', 'upi.propose', 'upi.decide', 'member.remove', 'orderer.set', 'menu.upsert', 'item.price',
   'menu.delete', 'menu.create', 'menu.rename', 'menu.remove', 'menu.activate', 'menu.source', 'pick.set', 'order.lock', 'order.unlock', 'bill.set', 'payment.set',
-  'round.finish', 'history.payment', 'group.currency']);
+  'round.finish', 'history.payment', 'group.currency', 'guest.add', 'line.fix', 'order.confirm', 'order.settle', 'payee.set']);
 
 // Transport only: PeerJS room connections. Authentication and the
 // host-authoritative protocol live in store.js.

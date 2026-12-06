@@ -17,7 +17,8 @@ function populated(prices = [1000, 2000]) {
   }
   return s;
 }
-const billed = (s, total, splitMode) => action(action(s, 'order.lock'), 'bill.set', { actualTotal: total, splitMode });
+const settled = s => action(action(action(s, 'order.lock'), 'order.confirm'), 'order.settle');
+const billed = (s, total, splitMode) => action(settled(s), 'bill.set', { actualTotal: total, splitMode });
 
 test('room codes use only the unambiguous alphabet', () => {
   for (let i = 0; i < 1000; i++) assert.ok(validCode(roomCode()));
@@ -31,10 +32,10 @@ test('reducer does not mutate input and replaying the same ID is a no-op', () =>
   assert.equal(next.group.version, s.group.version + 1);
   assert.strictEqual(reduce(next, intent), next);
 });
-test('name conflicts normalize Unicode and case, capacity is 15', () => {
+test('name conflicts normalize Unicode and case, capacity is 40', () => {
   let s = initial();
   assert.throws(() => action(s, 'member.join', { id: 'x', name: 'ＡＮＵ' }), /taken/);
-  for (let i = 1; i < 15; i++) s = action(s, 'member.join', { id: `m${i}`, name: `Member ${i}` });
+  for (let i = 1; i < 40; i++) s = action(s, 'member.join', { id: `m${i}`, name: `Member ${i}` });
   assert.throws(() => action(s, 'member.join', { id: 'overflow', name: 'Sixteen' }), /full/);
 });
 test('host/orderer permissions and member-own picks are enforced', () => {
@@ -48,14 +49,48 @@ test('host/orderer permissions and member-own picks are enforced', () => {
   s = action(s, 'orderer.set', { id: 'guest' });
   assert.equal(action(s, 'order.lock', {}, 'guest').group.status, 'locked');
 });
-test('locking freezes picks AND menu; unlock clears bill/payment marks', () => {
+test('locking freezes picks AND menu; reopening keeps received payments', () => {
   let s = billed(populated(), 3600, 'equal');
   s = action(s, 'payment.set', { id: 'guest', paid: true });
   assert.throws(() => action(s, 'pick.set', { itemId: 'item0', qty: 2, note: '' }), /locked/);
   assert.throws(() => action(s, 'menu.delete', { id: 'item0' }), /locked/);
   assert.throws(() => action(s, 'menu.upsert', { id: 'item0', name: 'Tea', price: 999, category: 'Tea' }), /locked/);
   s = action(s, 'order.unlock');
-  assert.equal(s.round.actualTotal, null); assert.deepEqual(s.round.payments, {});
+  assert.equal(s.round.actualTotal, null); assert.equal(s.round.payments.guest, true); assert.equal(s.round.received.guest, 2300);
+});
+test('batches: lock, fix a line, confirm; the next batch starts and everything is in the audit log', () => {
+  let s = action(populated(), 'order.lock');
+  assert.throws(() => action(s, 'line.fix', { batch: 0, memberId: 'host', itemId: 'item0', toItemId: 'item1' }, 'guest'), /orderer/);
+  s = action(s, 'line.fix', { batch: 0, memberId: 'host', itemId: 'item0', toItemId: 'item1' });
+  assert.deepEqual(s.picks.filter(p => p.memberId === 'host').map(p => p.itemId), ['item1']);
+  s = action(s, 'order.confirm');
+  assert.equal(s.round.batch, 2); assert.equal(s.group.status, 'open'); assert.equal(s.picks.length, 0);
+  assert.equal(s.round.ordered.find(l => l.memberId === 'host').name, 'Chai 1');
+  assert.throws(() => action(s, 'pick.set', { itemId: 'item0', qty: 1, note: '' }, 'host', { batch: 1 }), /already ordered/);
+  s = action(s, 'pick.set', { itemId: 'item0', qty: 1, note: '' }, 'host', { batch: 2 });
+  assert.throws(() => action(s, 'order.settle'), /queued/);
+  s = action(s, 'line.fix', { batch: 1, memberId: 'host', itemId: 'item1', toItemId: 'item0' });
+  assert.equal(s.round.ordered.find(l => l.memberId === 'host').price, 1000);
+  assert.deepEqual(s.log.map(e => e.k), ['pick', 'pick', 'lock', 'fix', 'ordered', 'pick', 'fix']);
+  assert.equal(costs(s).people.find(p => p.id === 'host').subtotal, 2000, 'ordered + queued');
+});
+test('guest profiles: any phone adds and orders for them; they can be the payee and the orderer marks receipt', () => {
+  let s = populated();
+  s = action(s, 'guest.add', { id: 'g1', color: 'red', animal: 'tiger' }, 'guest');
+  assert.equal(s.members.at(-1).name, 'Red Tiger'); assert.equal(s.members.at(-1).via, 'guest');
+  assert.throws(() => action(s, 'guest.add', { id: 'g2', color: 'red', animal: 'tiger' }), /taken/);
+  s = action(s, 'pick.set', { forId: 'g1', itemId: 'item0', qty: 2, note: '' }, 'host');
+  assert.equal(s.picks.find(p => p.memberId === 'g1').qty, 2);
+  assert.throws(() => action(s, 'pick.set', { forId: 'guest', itemId: 'item0', qty: 1, note: '' }, 'host'), /yourself/);
+  s = action(settled(s), 'payee.set', { id: 'g1' });
+  s = action(s, 'upi.propose', { forId: 'g1', upi: 'tiger@ybl', name: '' }, 'guest');
+  assert.equal(s.members.find(m => m.id === 'g1').upi, 'tiger@ybl');
+  assert.throws(() => action(s, 'payment.set', { id: 'guest', paid: true }, 'guest'), /Red Tiger/);
+  s = action(s, 'payment.set', { id: 'guest', paid: true });
+  assert.equal(s.log.at(-1).onBehalf, 'Red Tiger');
+  assert.throws(() => action(s, 'member.remove', { id: 'g1' }), /already/);
+  s = action(s, 'round.finish', { date: '2026-11-12T12:00:00Z', nextRoundId: 'round2' });
+  assert.equal(s.history[0].ordererId, 'g1'); assert.equal(s.log.length, 0); assert.ok(s.history[0].log.length > 3);
 });
 test('invalid prices, quantities, notes and categories are rejected', () => {
   const s = populated();
@@ -105,7 +140,7 @@ test('debt tallies use archived orderer and currency and allow later settlement'
   s = action(s, 'round.finish', { date: '2026-11-12T12:00:00Z', nextRoundId: 'round2' });
   assert.deepEqual(debts(s), [{ name: 'Bala', orderer: 'Anu', currency: 'Rs', amount: 2300 }]);
   s = action(s, 'orderer.set', { id: 'guest' });
-  assert.throws(() => action(s, 'history.payment', { roundId: 'round1', id: 'guest', paid: true }, 'guest'), /round’s orderer/);
+  assert.throws(() => action(s, 'history.payment', { roundId: 'round1', id: 'guest', paid: true }, 'guest'), /paid for that round/);
   s = action(s, 'history.payment', { roundId: 'round1', id: 'guest', paid: true });
   assert.deepEqual(debts(s), []);
 });
@@ -129,7 +164,7 @@ test('localStorage fallback survives reload and reports quota failures', async (
 });
 
 test('the bill is optional: empty means the menu prices are the total (GST included)', () => {
-  let s = action(populated(), 'order.lock');
+  let s = settled(populated());
   s = action(s, 'bill.set', { actualTotal: 5000, splitMode: 'equal' });
   assert.equal(s.round.actualTotal, 5000);
   s = action(s, 'bill.set', { actualTotal: null, splitMode: 'proportional' });

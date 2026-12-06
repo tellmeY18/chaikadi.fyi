@@ -93,7 +93,7 @@ const en = {
   codeUnavailable: 'Room code not ready. Retrying…',
   connectionDetails: 'Connection', retry: 'Retry',
   open: 'Picks are open.', locked: 'Order locked.', lock: 'Lock', unlock: 'Unlock',
-  lockHelp: 'No more changes.', unlockConfirm: 'Unlock? The bill and payments will be cleared.',
+  lockHelp: 'No more changes.', unlockConfirm: 'Go back to the queue? People can add items again.',
   error: 'Error:', notePrefix: 'Note:', dismiss: 'Dismiss message', more: 'Open app menu',
   emptyMenu: 'No items yet.', noMenus: 'No menus yet.',
   noItemsInMenu: name => `${name} has no items yet.`, emptyPicks: 'Nothing picked.', goMenu: 'Go to menu',
@@ -129,7 +129,7 @@ const en = {
   orderHelp: '', enterBill: 'Enter bill',
   billHelp: 'Include tax and delivery. Leave empty if the menu prices already include GST: the total is then the sum of the items.',
   billReset: 'Saving clears payments.', split: 'Split extra', splitEqual: 'Equally', splitProportional: 'By order',
-  saveBill: 'Save bill', billSaved: 'Bill saved.', billFromMenu: 'Saved. Total is the sum of menu prices.', billIsMenu: 'No separate bill: total is the menu prices.', lockFirst: 'Lock the order first.',
+  saveBill: 'Save bill', billSaved: 'Bill saved.', billFromMenu: 'Saved. Total is the sum of menu prices.', billIsMenu: 'No separate bill: total is the menu prices.', lockFirst: 'Settle up first.',
   whoOwes: 'Owes', estimateHint: 'Estimate.', noPicks: 'No picks', itemsSubtotal: 'Items',
   paid: 'PAID', unpaid: 'Mark paid', ownShare: 'Orderer', finish: 'Finish',
   finishConfirm: 'Finish and start a new round? Unpaid amounts stay in History.', roundSaved: 'Saved to History.',
@@ -243,6 +243,46 @@ const en = {
   esPrices: 'Prices', esSendN: n => `Send ${n}`, esWaitShort: 'wait time', esNotOnMenu: 'not on the Eatsights menu',
   esKindNew: 'New on Eatsights', esKindContested: 'People disagree on this price', esKindUnconfirmed: 'Only one report so far',
   esKindStale: 'Not confirmed recently', esKindOld: 'Last confirmed over 2 weeks ago',
+  // Queue, batches and the audit trail
+  queueTitle: n => `Queue · batch ${n}`, queueEmpty: 'Nothing queued yet. Add items from My picks.', queueHelp: 'Everyone can keep adding until the orderer prepares the order.',
+  preparedNote: 'Prepared: no more changes to this batch. The orderer is reading it out.', preparedTag: 'Prepared', orderedTitle: 'Ordered', orderedBatch: n => `Batch ${n} · ordered`,
+  readoutHelp: 'Read these out. If something is not available, tap a name to swap or remove it.',
+  slidePrepare: 'Slide to prepare the order', slideTook: 'Slide when the waiter has taken it', slideSettle: 'Slide to settle up', slideTap: 'Tap instead',
+  backToQueue: 'Back to the queue', batchOrdered: 'Ordered. A new batch is open.', activity: 'Activity', activityEmpty: 'Nothing yet.',
+  fixTitle: 'Change an item', fixItem: 'Item', fixQty: 'Quantity', fixNote: 'Note', fixSave: 'Save change', fixRemove: 'Not available: remove it', fixSaved: 'Changed.',
+  fixHelp: 'Everyone sees this in the activity list. The bill follows the change.', notOnMenu: 'not on the menu',
+  // Settling up
+  settleNeeds: 'Order or clear the queued items first.', settleNothing: 'Order something first, then settle up.', settlingBanner: 'Settling up. Ordering is closed.',
+  reopen: 'Back to ordering', reopenConfirm: 'Go back to ordering? Payments already received stay recorded.',
+  payeeLabel: 'Who paid the restaurant?', payeeHelp: 'Everyone pays this person. Their UPI ID goes into every QR.',
+  payDeckTitle: 'Pay', payNoUpi: name => `${name} has no UPI ID yet. Scan their UPI QR once and every phone can show payment QRs.`,
+  payPrev: 'Previous', payNext: 'Next', payAllDone: 'Everyone has paid.', payOwes: (name, to) => `${name} pays ${to}`,
+  markReceived: name => `Mark ${name} paid`, owesMore: amount => `+${amount} more`, payeeNotHere: 'Only the person who is owed can mark payments.',
+  // People: guests and the tree
+  addPerson: 'Add a person', guestTitle: 'New guest profile', guestHelp: 'For someone without a phone. Say this name out loud when ordering for them.',
+  guestReroll: 'Another one', guestAddOrder: name => `Add and order as ${name}`, orderAs: name => `Order as ${name}`,
+  actingBanner: name => `Ordering for ${name}`, actingDone: 'Done · back to people', addedBy: name => `added by ${name}`, guestTag: 'Guest', removeGuest: name => `Remove ${name}? Their queued items are removed too.`,
+  hostRoot: 'Host',
+  logText: (e, c) => {
+    const x = e.who && e.who !== e.by ? ` for ${e.who}` : '', b = e.batch ? ` (batch ${e.batch})` : '';
+    switch (e.k) {
+      case 'pick': return e.qty === 0 ? `${e.by} removed ${e.item}${x}` : e.prev ? `${e.by} changed ${e.item} ${e.prev} → ${e.qty}${x}` : `${e.by} added ${e.qty} × ${e.item}${x}${e.text ? ` (${e.text})` : ''}`;
+      case 'guest': return `${e.by} added ${e.who}`;
+      case 'removed': return `${e.by} removed ${e.who}`;
+      case 'lock': return `${e.by} prepared batch ${e.batch} for the waiter`;
+      case 'unlock': return `${e.by} went back to the queue`;
+      case 'fix': return e.qty === 0 ? `${e.by} removed ${e.from}${x}${b}` : e.from === e.to ? `${e.by} changed ${e.from} ${e.prev} → ${e.qty}${x}${b}` : `${e.by} changed ${e.from} → ${e.to}${x}${b}`;
+      case 'ordered': return `${e.by} ordered batch ${e.batch} (${e.count} item${e.count === 1 ? '' : 's'})`;
+      case 'settle': return `${e.by} started settling up`;
+      case 'reopen': return `${e.by} went back to ordering`;
+      case 'payee': return `${e.by} set ${e.who} as the one who paid`;
+      case 'bill': return e.amount === null ? `${e.by} used the menu prices as the bill` : `${e.by} entered the bill: ${money(e.amount, c)}`;
+      case 'paid': return `${e.by} marked ${e.who} paid ${money(e.amount, c)}${e.onBehalf ? ` on behalf of ${e.onBehalf}` : ''}`;
+      case 'unpaid': return `${e.by} marked ${e.who} not paid`;
+      case 'upi': return `${e.by} added a UPI ID for ${e.who}`;
+      default: return e.k;
+    }
+  },
 };
 export function t(key, ...args) {
   const value = en[key];

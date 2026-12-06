@@ -68,20 +68,19 @@ test('members add menu items and picks; everyone converges, only the host sees h
   await dialog(bala).getByLabel('Item note').fill('extra sugar');
   await dialog(bala).getByRole('button', { name: 'Save note' }).click();
   await nav(anu, 'Order');
-  await anu.getByText('Chai x 3').waitFor();
-  await anu.getByText(/- .*extra sugar/).waitFor();
+  await anu.getByText(/2 × Chai \(extra sugar\)/).waitFor();
+  await anu.getByText(/1 × Chai/).first().waitFor();
   // a member can't lock
   await nav(bala, 'Order');
-  assert.equal(await bala.getByRole('button', { name: 'Lock', exact: true }).count(), 0);
+  assert.equal(await bala.getByRole('button', { name: 'Tap instead', exact: true }).count(), 0);
 });
 
 test('host hands the order to Bala, who locks it; everyone sees the lock', async () => {
   await menu(anu, 'Group');
   await anu.getByRole('button', { name: /^Edit Bala/ }).click();
   await dialog(anu).getByRole('button', { name: 'Make orderer' }).click();
-  await bala.getByRole('button', { name: 'Lock', exact: true }).waitFor();
-  await button(bala, 'Lock').click();
-  await dialog(bala).getByRole('button', { name: 'Done', exact: true }).click();
+  await bala.getByRole('button', { name: 'Tap instead', exact: true }).waitFor();
+  await button(bala, 'Tap instead').click();
   await nav(anu, 'My picks');
   await anu.getByText('Order locked.', { exact: true }).first().waitFor();
   assert.ok(await button(anu, 'Add one Chai').isDisabled());
@@ -89,11 +88,14 @@ test('host hands the order to Bala, who locks it; everyone sees the lock', async
 });
 
 test('bill, split, payment marks and finish round trip through the host', async () => {
+  await nav(bala, 'Order');
+  await button(bala, 'Tap instead').click(); await button(bala, 'Tap instead').click();
   await nav(bala, 'Costs');
   await bala.getByLabel('Bill total (Rs, optional)').fill('36');
   await button(bala, 'Save bill').click();
   await nav(anu, 'Costs');
   await anu.locator('.r-total', { hasText: 'Rs 36' }).waitFor();
+  await anu.getByRole('heading', { name: 'Pay', exact: true }).waitFor();
   await bala.getByRole('button', { name: /Anu: not paid/ }).click();
   await anu.locator('.stamp', { hasText: 'PAID' }).waitFor();
   await button(bala, 'Finish').click();
