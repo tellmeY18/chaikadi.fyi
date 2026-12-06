@@ -128,5 +128,5 @@ test('host goes offline: a member keeps working and everything syncs on return',
   anu = await host.newPage(); await goto(anu);
   await anu.locator('.section-heading h1').waitFor();
   await online(anu, 2).catch(async () => { await menu(anu, 'Group'); await online(anu, 2); });
-  await nav(anu, 'Order'); await anu.getByText(/1 × Chai/).first().waitFor({ timeout: 20000 });
+  await nav(anu, 'Order'); await anu.getByText('Chai x 1').waitFor({ timeout: 20000 });
 });

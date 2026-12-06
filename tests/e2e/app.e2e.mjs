@@ -131,7 +131,7 @@ test('a session idle for over an hour is archived to History on the next open', 
   await page.reload(); await page.waitForSelector('.app-shell');
   await page.getByText(/was idle for over an hour and was archived to History with its open order/).waitFor();
   await button(page, 'View history').click();
-  await page.locator('details.archived > summary').click();
+  await page.locator('details.archived summary').click();
   await page.getByText('not finished').first().waitFor();
   await context.close();
 });
