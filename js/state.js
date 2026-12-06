@@ -1,4 +1,4 @@
-import { CATEGORIES, validCode, GUEST_COLORS, GUEST_ANIMALS, MAX_PEOPLE } from './config.js';
+import { CATEGORIES, validCode } from './config.js';
 import { validUpi, normalizeUpi } from './upi.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -11,16 +11,6 @@ const idString = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.t
 const money = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000;
 const popularity = value => value === undefined || (Number.isInteger(value) && value >= 0 && value <= 1000);
 const sameName = (a, b) => a.normalize('NFKC').toLowerCase() === b.normalize('NFKC').toLowerCase();
-const cap = word => word[0].toUpperCase() + word.slice(1);
-export const guestName = (color, animal) => `${cap(color)} ${cap(animal)}`;
-// A colour+animal nobody at this table has yet (random: call outside the reducer).
-export function randomGuest(state) {
-  const free = [];
-  for (const color in GUEST_COLORS) for (const animal in GUEST_ANIMALS) {
-    if (!state.members.some(m => sameName(m.name, guestName(color, animal)))) free.push({ color, animal });
-  }
-  return free[Math.floor(Math.random() * free.length)] || null;
-}
 
 // Where an imported menu came from: a snapshot of the library prices (in
 // minor units) so later edits can be offered back as suggested updates.
@@ -58,7 +48,7 @@ export function newGroup({ id, code, name, memberId, memberName, roundId }) {
       ordererId: memberId, status: 'open', currency: 'Rs' },
     members: [{ id: memberId, name: text(memberName, 30, 'Display name'), online: true }],
     menus: [], activeMenuId: null, menu: [], picks: [], history: [], receipts: [],
-    round: { id: roundId, actualTotal: null, splitMode: 'equal', payments: {}, ordered: [], batch: 1, received: {} }, log: [],
+    round: { id: roundId, actualTotal: null, splitMode: 'equal', payments: {} },
   };
 }
 
@@ -66,17 +56,11 @@ export function newGroup({ id, code, name, memberId, memberName, roundId }) {
 // called "Menu". Deterministic, so host and members migrate identically.
 // Additive storage migration. Older clients must update for multi-menu edits.
 export function migrate(state) {
-  if (!state?.round) return state;
-  const legacy = !Array.isArray(state.menus) && Array.isArray(state.menu);
-  if (!legacy && state.round.ordered && state.log) return state;
+  if (!state || Array.isArray(state.menus) || !Array.isArray(state.menu)) return state;
   const s = clone(state);
-  if (legacy) {
-    s.menus = s.menu.length ? [{ id: 'menu-1', name: 'Menu' }] : [];
-    s.activeMenuId = s.menus[0]?.id || null;
-    for (const item of s.menu) item.menuId = item.menuId || 'menu-1';
-  }
-  Object.assign(s.round, { ordered: s.round.ordered || [], batch: s.round.batch || 1, received: s.round.received || {} });
-  s.log ||= [];
+  s.menus = s.menu.length ? [{ id: 'menu-1', name: 'Menu' }] : [];
+  s.activeMenuId = s.menus[0]?.id || null;
+  for (const item of s.menu) item.menuId = item.menuId || 'menu-1';
   return s;
 }
 
@@ -101,20 +85,16 @@ export function searchItems(items, query = '') {
 }
 export const activeMenu = state => state.menus.find(m => m.id === state.activeMenuId) || null;
 
-// Everything someone owes for: ordered batches (priced when ordered) plus the open queue.
-export const lines = state => [...(state.round.ordered || []),
-  ...state.picks.map(p => ({ ...p, batch: 0, price: state.menu.find(i => i.id === p.itemId)?.price || 0 }))];
-export const payeeId = state => state.round.payeeId || state.group.ordererId;
 export function subtotal(state, memberId) {
-  return lines(state).filter(p => p.memberId === memberId).reduce((sum, p) => sum + p.qty * p.price, 0);
+  return state.picks.filter(p => p.memberId === memberId).reduce((sum, p) =>
+    sum + p.qty * (state.menu.find(i => i.id === p.itemId)?.price || 0), 0);
 }
 
 // Integer minor units throughout. Largest-remainder allocation conserves every
 // cent, including negative differences (discounts) and all-zero menu prices.
 export function costs(state) {
   const people = state.members.map(m => ({ ...m, subtotal: subtotal(state, m.id), owed: 0,
-    participating: lines(state).some(p => p.memberId === m.id && p.qty > 0),
-    received: state.round.received?.[m.id] || 0 }));
+    participating: state.picks.some(p => p.memberId === m.id && p.qty > 0) }));
   const participants = people.filter(p => p.participating);
   const estimatedTotal = people.reduce((n, p) => n + p.subtotal, 0);
   const actualTotal = state.round.actualTotal ?? estimatedTotal;
@@ -147,15 +127,14 @@ export function costs(state) {
       if (!used) break;
     }
   }
-  for (const p of people) p.due = Math.max(0, p.owed - p.received);
   return { people, estimatedTotal, actualTotal };
 }
 
 // A finished round as stored in history: everything needed to show it later.
 export function roundRecord(s, date) {
-  const totals = costs(s), { ordered, ...round } = clone(s.round);
-  return { ...round, date, picks: clone(lines(s)), log: clone(s.log), menu: clone(activeItems(s)), menuName: activeMenu(s)?.name || '',
-    members: clone(s.members), currency: s.group.currency, ordererId: payeeId(s),
+  const totals = costs(s);
+  return { ...clone(s.round), date, picks: clone(s.picks), menu: clone(activeItems(s)), menuName: activeMenu(s)?.name || '',
+    members: clone(s.members), currency: s.group.currency, ordererId: s.group.ordererId,
     estimatedTotal: totals.estimatedTotal, amounts: totals.people.map(m => ({ id: m.id, name: m.name, owed: m.owed })) };
 }
 
@@ -168,11 +147,10 @@ export function archiveSession(state, { endedAt, archivedAt = endedAt }) {
   if (!state) return null;
   const s = migrate(clone(state));
   const rounds = clone(s.history);
-  const live = lines(s).length > 0;
-  if (live) rounds.push(roundRecord(s, new Date(endedAt).toISOString()));
+  if (s.picks.length > 0) rounds.push(roundRecord(s, new Date(endedAt).toISOString()));
   if (!rounds.length) return null;
   return { id: `${s.group.id}:${s.round.id}`, name: s.group.name, roomCode: s.group.roomCode, currency: s.group.currency,
-    unfinished: live, endedAt: new Date(endedAt).toISOString(), archivedAt: new Date(archivedAt).toISOString(), rounds };
+    unfinished: s.picks.length > 0, endedAt: new Date(endedAt).toISOString(), archivedAt: new Date(archivedAt).toISOString(), rounds };
 }
 export const addArchive = (archive, entry) => entry ? [entry, ...(archive || []).filter(e => e.id !== entry.id)].slice(0, SESSION_ARCHIVE_LIMIT) : archive || [];
 
@@ -191,19 +169,15 @@ export function reduce(state, intent) {
   assert(member, 'You are no longer in this group.');
   const open = () => assert(s.group.status === 'open', 'The order is locked. Ask the orderer to unlock it.');
   const ordererOnly = () => assert(orderer, 'Only the designated orderer can do that.');
-  // The audit trail: who did what, in the order the host accepted it.
-  const note = (k, d = {}) => { s.log.push({ at: Number.isFinite(intent.at) ? intent.at : 0, k, by: member.name, ...d }); if (s.log.length > 600) s.log.shift(); };
-  const itemName = l => l.name || s.menu.find(i => i.id === l.itemId)?.name || '';
-  const settling = () => assert(s.group.status === 'settling', 'Settle up first.');
   const hostOnly = () => assert(host, 'Only the host can do that.');
-  if (['pick.set', 'menu.activate', 'order.lock', 'order.unlock', 'order.confirm', 'order.settle', 'line.fix', 'payee.set', 'bill.set', 'payment.set', 'round.finish'].includes(type)) {
+  if (['pick.set', 'menu.activate', 'order.lock', 'order.unlock', 'bill.set', 'payment.set', 'round.finish'].includes(type)) {
     assert(intent.roundId === s.round.id, 'That round has finished. Your old change was not applied.');
   }
   switch (type) {
     case 'member.join': {
       hostOnly();
       assert(idString(p.id) && !s.members.some(m => m.id === p.id), 'Invalid member identity.');
-      assert(s.members.length < MAX_PEOPLE, `This group is full (${MAX_PEOPLE} people maximum).`);
+      assert(s.members.length < 15, 'This group is full (15 people maximum).');
       const name = text(p.name, 30, 'Display name');
       assert(!s.members.some(m => sameName(m.name, name)), 'That display name is taken. Please choose another.');
       s.members.push({ id: p.id, name, online: true });
@@ -220,32 +194,15 @@ export function reduce(state, intent) {
       s.members.find(m => m.id === senderId).name = name;
       break;
     }
-    case 'guest.add': {
-      assert(idString(p.id) && !s.members.some(m => m.id === p.id), 'Invalid guest.');
-      assert(s.members.length < MAX_PEOPLE, `This group is full (${MAX_PEOPLE} people maximum).`);
-      assert(GUEST_COLORS[p.color] && GUEST_ANIMALS[p.animal], 'Choose a colour and an animal.');
-      const name = guestName(p.color, p.animal);
-      assert(!s.members.some(m => sameName(m.name, name)), 'That profile is taken. Pick another.');
-      s.members.push({ id: p.id, name, guest: true, via: senderId, color: p.color, animal: p.animal, online: true });
-      note('guest', { who: name });
-      break;
-    }
-    case 'member.remove': {
-      const gone = s.members.find(m => m.id === p.id);
-      assert(host || (gone?.guest && gone.via === senderId), 'Only the host can do that.');
-      assert(gone && p.id !== s.group.hostId, 'Cannot remove that member.');
-      assert(!s.round.ordered.some(l => l.memberId === p.id), `${gone.name} already has items ordered, so they can’t be removed this round.`);
-      open();
-      note('removed', { who: gone.name });
-      for (const m of s.members) if (m.via === p.id) m.via = s.group.hostId;
-      if (s.round.payeeId === p.id) delete s.round.payeeId;
+    case 'member.remove':
+      hostOnly(); open();
+      assert(p.id !== s.group.hostId && s.members.some(m => m.id === p.id), 'Cannot remove that member.');
       s.members = s.members.filter(m => m.id !== p.id);
       s.picks = s.picks.filter(pick => pick.memberId !== p.id);
       s.upiProposals = (s.upiProposals || []).filter(x => x.forId !== p.id && x.byId !== p.id);
       delete s.round.payments[p.id];
       if (s.group.ordererId === p.id) s.group.ordererId = s.group.hostId;
       break;
-    }
     case 'member.upi': {
       const me = s.members.find(m => m.id === senderId);
       if (p.upi === '' || p.upi === null) delete me.upi;
@@ -258,8 +215,6 @@ export function reduce(state, intent) {
     case 'upi.propose': {
       assert(s.members.some(m => m.id === p.forId) && p.forId !== senderId, 'Ask someone else to show their UPI QR.');
       assert(validUpi(p.upi), 'That is not a UPI ID.');
-      const target = s.members.find(m => m.id === p.forId);
-      if (target.guest) { target.upi = normalizeUpi(p.upi); note('upi', { who: target.name }); break; }
       const name = typeof p.name === 'string' ? p.name.trim().slice(0, 40) : '';
       s.upiProposals = [...(s.upiProposals || []).filter(x => x.forId !== p.forId), { forId: p.forId, upi: normalizeUpi(p.upi), name, byId: senderId }];
       break;
@@ -276,7 +231,7 @@ export function reduce(state, intent) {
     }
     case 'orderer.set':
       hostOnly();
-      assert(s.members.some(m => m.id === p.id && !m.guest), 'A guest profile has no phone to order from.');
+      assert(s.members.some(m => m.id === p.id), 'Unknown orderer.');
       s.group.ordererId = p.id;
       break;
     case 'menu.create': {
@@ -321,7 +276,6 @@ export function reduce(state, intent) {
       // Picking where to order from is the orderer's (or host's) call.
       assert(orderer || host, 'Only the orderer or host can choose the menu for this round.');
       open();
-      assert(!s.round.ordered.length, 'Items were already ordered this round. Finish it before switching menus.');
       assert(s.menus.some(m => m.id === p.id), 'That menu was removed.');
       s.activeMenuId = p.id;
       const active = new Set(s.menu.filter(i => i.menuId === p.id).map(i => i.id));
@@ -356,7 +310,6 @@ export function reduce(state, intent) {
         if (item.price === entry.price) continue;
         assert(host || orderer || item.price === 0, 'Only the host or orderer can change a price that is already set.');
         item.price = entry.price;
-        for (const l of s.round.ordered) if (l.itemId === item.id) l.price = entry.price;
       }
       break;
     }
@@ -367,115 +320,45 @@ export function reduce(state, intent) {
       break;
     case 'pick.set': {
       open();
-      // A phone can order for itself and for guest profiles (people without a phone).
-      const who = s.members.find(m => m.id === (p.forId || senderId));
-      assert(who && (who.id === senderId || who.guest), 'You can only order for yourself or a guest profile.');
-      assert(intent.batch === undefined || intent.batch === s.round.batch, `Batch ${intent.batch} was already ordered. Add this to batch ${s.round.batch}.`);
       assert(s.menu.some(i => i.id === p.itemId && i.menuId === s.activeMenuId), 'That item isn’t on this round’s menu any more.');
       assert(Number.isInteger(p.qty) && p.qty >= 0 && p.qty <= 99, 'Quantity must be 0–99.');
       assert(typeof p.note === 'string' && p.note.length <= 160, 'Notes can be up to 160 characters.');
-      const before = s.picks.find(pick => pick.memberId === who.id && pick.itemId === p.itemId);
-      s.picks = s.picks.filter(pick => pick !== before);
-      if (p.qty) s.picks.push({ memberId: who.id, itemId: p.itemId, qty: p.qty, note: p.note.trim() });
-      note('pick', { who: who.name, item: s.menu.find(i => i.id === p.itemId).name, qty: p.qty, prev: before?.qty || 0, text: p.note.trim() });
+      s.picks = s.picks.filter(pick => !(pick.memberId === senderId && pick.itemId === p.itemId));
+      if (p.qty) s.picks.push({ memberId: senderId, itemId: p.itemId, qty: p.qty, note: p.note.trim() });
       break;
     }
-    case 'order.lock':
-      ordererOnly(); assert(s.group.status !== 'settling', 'Reopen the order first.');
-      if (s.group.status === 'open') note('lock', { batch: s.round.batch });
-      s.group.status = 'locked';
-      break;
+    case 'order.lock': ordererOnly(); s.group.status = 'locked'; break;
     case 'order.unlock':
-      ordererOnly(); assert(s.group.status !== 'open', 'The order is already open.');
-      note(s.group.status === 'settling' ? 'reopen' : 'unlock', { batch: s.round.batch });
-      if (s.group.status === 'settling') s.round.actualTotal = null;
-      s.group.status = 'open';
-      break;
-    // The orderer read the prepared batch to the waiter: it becomes part of the bill and the queue starts again.
-    case 'order.confirm': {
-      ordererOnly();
-      assert(s.group.status === 'locked' && s.picks.length > 0, 'Prepare the order first.');
-      for (const pick of s.picks) {
-        const item = s.menu.find(i => i.id === pick.itemId);
-        s.round.ordered.push({ batch: s.round.batch, memberId: pick.memberId, itemId: pick.itemId, qty: pick.qty, note: pick.note, name: item.name, price: item.price });
-      }
-      note('ordered', { batch: s.round.batch, count: s.picks.reduce((n, x) => n + x.qty, 0) });
-      s.picks = []; s.round.batch++; s.group.status = 'open';
-      break;
-    }
-    // Substitute, change or remove a line (item unavailable, wrong item): in the prepared batch (batch 0) or an ordered one.
-    case 'line.fix': {
-      ordererOnly();
-      assert(s.group.status !== 'settling', 'Reopen the order before changing items.');
-      const queue = p.batch === 0;
-      assert(queue || Number.isInteger(p.batch), 'Invalid batch.');
-      if (queue) assert(s.group.status === 'locked', 'Prepare the order before changing it.');
-      const list = queue ? s.picks : s.round.ordered;
-      const at = list.findIndex(l => l.memberId === p.memberId && l.itemId === p.itemId && (queue || l.batch === p.batch));
-      assert(at >= 0, 'That line is no longer there.');
-      const old = list[at], toId = p.toItemId || old.itemId;
-      const to = s.menu.find(i => i.id === toId && i.menuId === s.activeMenuId);
-      assert(to, 'Choose an item from this round’s menu.');
-      const qty = p.qty ?? old.qty, text = p.note ?? old.note;
-      assert(Number.isInteger(qty) && qty >= 0 && qty <= 99 && typeof text === 'string' && text.length <= 160, 'Enter a valid quantity and note.');
-      list.splice(at, 1);
-      if (qty) {
-        const line = queue ? { memberId: old.memberId, itemId: toId, qty, note: text.trim() }
-          : { batch: old.batch, memberId: old.memberId, itemId: toId, qty, note: text.trim(), name: to.name, price: toId === old.itemId ? old.price : to.price };
-        const twin = list.find(l => l.memberId === line.memberId && l.itemId === toId && (queue || l.batch === old.batch));
-        if (twin) twin.qty = Math.min(99, twin.qty + qty); else list.splice(at, 0, line);
-      }
-      note('fix', { who: s.members.find(m => m.id === old.memberId)?.name || '', from: itemName(old), to: to.name, qty, prev: old.qty, batch: queue ? s.round.batch : old.batch });
-      break;
-    }
-    case 'order.settle':
-      ordererOnly();
-      assert(s.group.status === 'open', 'Finish the current batch first.');
-      assert(!s.picks.length, 'Order or clear the queued items first.');
-      assert(s.round.ordered.length > 0, 'Nothing has been ordered yet.');
-      s.group.status = 'settling';
-      note('settle');
-      break;
-    // Who paid the restaurant (default: the orderer). Guests are fine: any phone can scan their UPI QR.
-    case 'payee.set':
-      ordererOnly();
-      assert(s.members.some(m => m.id === p.id), 'Unknown person.');
-      assert(!Object.keys(s.round.payments).length, 'Payments were already marked. Unmark them first.');
-      s.round.payeeId = p.id;
-      note('payee', { who: s.members.find(m => m.id === p.id).name });
+      ordererOnly(); s.group.status = 'open';
+      s.round.actualTotal = null; s.round.payments = {};
       break;
     case 'bill.set':
-      ordererOnly(); settling();
+      ordererOnly();
+      assert(s.group.status === 'locked', 'Lock the order before entering the bill.');
       // null: no separate bill (e.g. menu prices already include GST); the total
       // is the sum of the picked items' prices.
       assert((p.actualTotal === null || money(p.actualTotal)) && ['equal', 'proportional'].includes(p.splitMode), 'Enter a valid bill and split mode.');
-      assert(p.actualTotal === null || lines(s).length > 0 || p.actualTotal === 0, 'Order something before splitting a bill.');
-      s.round.actualTotal = p.actualTotal; s.round.splitMode = p.splitMode;
-      note('bill', { amount: p.actualTotal });
+      assert(p.actualTotal === null || s.picks.length > 0 || p.actualTotal === 0, 'Add picks before splitting a bill.');
+      s.round.actualTotal = p.actualTotal; s.round.splitMode = p.splitMode; s.round.payments = {};
       break;
-    // Only whoever is owed (or the orderer, for a guest without a phone) can mark money received. Amounts already received stay recorded if the bill changes.
-    case 'payment.set': {
-      settling();
-      const payee = s.members.find(m => m.id === payeeId(s));
-      assert(senderId === payee.id || (payee.guest && orderer), `Only ${payee.name} can mark payments received.`);
-      const person = costs(s).people.find(m => m.id === p.id);
-      assert(person && typeof p.paid === 'boolean', 'Invalid payment.');
-      if (p.paid) { s.round.payments[p.id] = true; s.round.received[p.id] = person.owed; }
-      else { delete s.round.payments[p.id]; delete s.round.received[p.id]; }
-      note(p.paid ? 'paid' : 'unpaid', { who: person.name, amount: person.owed, onBehalf: senderId !== payee.id ? payee.name : '' });
+    case 'payment.set':
+      ordererOnly();
+      assert(s.group.status === 'locked', 'Lock the order before marking payments.');
+      assert(s.members.some(m => m.id === p.id) && typeof p.paid === 'boolean', 'Invalid payment.');
+      s.round.payments[p.id] = p.paid;
       break;
-    }
     case 'round.finish': {
-      ordererOnly(); settling();
+      ordererOnly();
+      assert(s.group.status === 'locked', 'Lock the order before finishing the round.');
       assert(idString(p.nextRoundId) && p.nextRoundId !== s.round.id && typeof p.date === 'string' && Number.isFinite(Date.parse(p.date)), 'Invalid round.');
       s.history.push(roundRecord(s, p.date));
-      s.picks = []; s.group.status = 'open'; s.log = [];
-      s.round = { id: p.nextRoundId, actualTotal: null, splitMode: 'equal', payments: {}, ordered: [], batch: 1, received: {} };
+      s.picks = []; s.group.status = 'open';
+      s.round = { id: p.nextRoundId, actualTotal: null, splitMode: 'equal', payments: {} };
       break;
     }
     case 'history.payment': {
       const round = s.history.find(r => r.id === p.roundId);
-      assert(round && (round.ordererId === senderId || (round.members.find(m => m.id === round.ordererId)?.guest && senderId === s.group.ordererId)), 'Only whoever was paid for that round can update its payments.');
+      assert(round && round.ordererId === senderId, 'Only that round’s orderer can update its payments.');
       assert(round.amounts.some(m => m.id === p.id) && typeof p.paid === 'boolean', 'Invalid payment.');
       round.payments[p.id] = p.paid;
       break;

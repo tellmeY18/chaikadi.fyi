@@ -173,31 +173,16 @@ Tested by `node tests/update.mjs`.
    chooses **Use for this round**. Switching confirms before clearing picks.
 4. In **My picks**, use +/−; tap an item name for a note sheet and **Save note**.
    **Can’t decide? / Roll again** opens a private suggestion sheet, not a vote.
-5. **Order** is a queue. Everyone's picks pile up in the open batch. The orderer
-   slides **Prepare the order** (this locks the batch) and gets one readout to
-   say to the waiter: same item + note combined, each person's share underneath.
-   If something is unavailable, tap a name to swap, change or remove it. Sliding
-   **Waiter has taken it** moves the batch to **Ordered**, freezes what was
-   ordered, and opens the next batch. Repeat for as many rounds as needed.
-   Nothing is sent anywhere: place the order yourself. Every add, change, lock,
-   substitution and order is in the **Activity** list (kept in History too).
-   Every slide has a **Tap instead** button.
-6. **Guests and big tables.** Anyone can **Add a person** (People tab): a colour
-   and an animal like 🐯 Red Tiger, for someone without a phone. Any phone can
-   order for guests; the People tree shows which phone added whom. A 20-person
-   table works as a host plus 2–3 joined phones. Max 40 people.
-7. **Settle up** (slide on Order or Costs) closes ordering on every phone and
-   opens **Pay**: swipe, use Previous/Next, or tap a name to show a QR with the
-   payee's UPI ID and that person's amount. Payee defaults to the orderer;
-   the orderer can pick anyone (even a guest, whose UPI QR any phone can scan).
-   Only the payee marks money received (the orderer does it for a guest payee).
-   Reopening keeps amounts already received; only the difference is asked again.
-   Then the orderer enters the bill and chooses the split.
-8. **Finish round** archives a full snapshot, clears current picks/bill/payments,
+5. **Order** shows quantities, notes, per-person details and a copyable summary.
+   Only the assigned orderer can **Lock order** or unlock. This is a
+   bookkeeping action: place the order yourself by phone/chat/shop app.
+6. **Costs** shows subtotals to everyone. Once locked, the orderer enters the
+   actual bill, chooses the difference split, and toggles Paid / Not paid.
+7. **Finish round** archives a full snapshot, clears current picks/bill/payments,
    and retains the group, members and saved menus. History records the original
    menu name and shows outstanding amounts
    across rounds and lets each round's orderer mark late payments.
-9. **Settings** changes your name, host-controlled currency label and connection
+8. **Settings** changes your name, host-controlled currency label and connection
    settings. Export local JSON before leaving a group or clearing browser data.
 
 Saved single-menu groups migrate into one named **Menu**, preserving item IDs,

@@ -43,7 +43,7 @@ test('archiving finishes the open round with whatever was entered', () => {
 
 test('archiving keeps finished rounds and skips empty sessions', () => {
   let s = session();
-  s = act(act(act(act(s, 'order.lock'), 'order.confirm'), 'order.settle'), 'round.finish', { nextRoundId: 'r2', date: '2026-11-21T08:00:00.000Z' });
+  s = act(act(s, 'order.lock'), 'round.finish', { nextRoundId: 'r2', date: '2026-11-21T08:00:00.000Z' });
   const entry = archiveSession(s, { endedAt: Date.now() });
   assert.equal(entry.rounds.length, 1); assert.equal(entry.unfinished, false);
   assert.equal(archiveSession(session({ picks: false }), { endedAt: Date.now() }), null);
@@ -92,7 +92,7 @@ test('UPI profile: validated, stored on the member, clearable, kept in round his
   s = act(s, 'member.upi', { upi: ' Anu@YBL ' });
   assert.equal(s.members.find(m => m.id === 'host').upi, 'anu@ybl');
   assert.equal(s.members.find(m => m.id === 'guest').upi, undefined, 'only your own record changes');
-  const finished = act(act(act(act(s, 'order.lock'), 'order.confirm'), 'order.settle'), 'round.finish', { nextRoundId: 'r2', date: '2026-11-21T08:00:00.000Z' });
+  const finished = act(act(s, 'order.lock'), 'round.finish', { nextRoundId: 'r2', date: '2026-11-21T08:00:00.000Z' });
   assert.equal(finished.history[0].members.find(m => m.id === 'host').upi, 'anu@ybl');
   assert.equal(act(s, 'member.upi', { upi: '' }).members.find(m => m.id === 'host').upi, undefined);
 });

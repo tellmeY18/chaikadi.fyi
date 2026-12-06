@@ -35,8 +35,8 @@ test('scan a UPI QR: the owner approves it, then the payer gets Pay links with t
   await dialog(anu.page).getByLabel('Item name').fill('Chai'); await dialog(anu.page).getByLabel('Price (Rs)').fill('12');
   await dialog(anu.page).getByRole('button', { name: 'Save', exact: true }).click();
   await nav(bala.page, 'My picks'); await button(bala.page, 'Add one Chai').click(); await button(bala.page, 'Add one Chai').click();
-  await nav(anu.page, 'Order'); await anu.page.getByText(/2 × Chai/).waitFor();
-  await button(anu.page, 'Tap instead').click(); await button(anu.page, 'Tap instead').click(); await button(anu.page, 'Tap instead').click();
+  await nav(anu.page, 'Order'); await anu.page.getByText('Chai x 2').waitFor();
+  await button(anu.page, 'Lock').click(); await dialog(anu.page).getByRole('button', { name: 'Done', exact: true }).click();
 
   // Bala: Anu has no UPI ID yet, so Bala is offered a scan.
   await nav(bala.page, 'Costs');

@@ -103,7 +103,8 @@ async function round(picks, { prices = {}, soldOut = [] } = {}) {
   await nav('My picks');
   for (const name of picks) await p.getByRole('button', { name: `Add one ${name}`, exact: true }).click();
   await nav('Order');
-  for (let i = 0; i < 3; i++) await p.getByRole('button', { name: 'Tap instead', exact: true }).click();
+  await p.getByRole('button', { name: 'Lock' }).click();
+  await sheet().getByRole('button', { name: 'Done' }).click();
   await nav('Costs');
   await p.getByLabel(/Bill total/).fill('100');
   await p.getByRole('button', { name: 'Save bill' }).click();

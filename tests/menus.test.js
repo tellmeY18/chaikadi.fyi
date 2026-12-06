@@ -5,7 +5,6 @@ import { AppStore } from '../js/store.js';
 let n = 0;
 const initial = () => newGroup({ id: 'g', code: 'ABCD', name: 'Group', memberId: 'host', memberName: 'Host', roundId: 'r' });
 const act = (s, type, payload, senderId = 'host') => reduce(s, { id: `a${++n}`, type, payload, senderId, roundId: s.round.id });
-const settle = s => act(act(act(s, 'order.lock', {}), 'order.confirm', {}), 'order.settle', {});
 function populated() {
   let s = initial();
   s = act(s, 'menu.create', { id: 'cafe', name: 'Chai stall' });
@@ -47,7 +46,7 @@ test('locked round freezes its menu and switching but other menus stay editable'
 });
 test('round snapshot has its menu name and no other shop items; deletion preserves history', () => {
   let s = act(populated(), 'pick.set', { itemId: 'chai', qty: 1, note: '' });
-  s = settle(s);
+  s = act(s, 'order.lock', {});
   s = act(s, 'round.finish', { nextRoundId: 'r2', date: '2026-11-12T12:00:00Z' });
   assert.equal(s.history[0].menuName, 'Chai stall'); assert.equal(s.history[0].menu.length, 1);
   s = act(s, 'menu.remove', { id: 'cafe' });
@@ -81,7 +80,7 @@ test('items sort by declared popularity plus past orders, and search filters by 
   s = act(s, 'menu.upsert', { id: 'snack', menuId: 'm', name: 'Snack', price: 0, category: 'Snacks' });
   assert.equal(s.menu.find(i => i.id === 'snack').popularity, 60);
   s = act(s, 'pick.set', { itemId: 'snack', qty: 5, note: 'samosa' });
-  s = settle(s);
+  s = act(s, 'order.lock', {});
   s = act(s, 'round.finish', { nextRoundId: 'r2', date: '2026-11-13T10:00:00Z' });
   assert.deepEqual(rankItems(s, activeItems(s)).map(i => i.id), ['snack', 'tea', 'lime']);
   assert.deepEqual(searchItems(activeItems(s), 'TEA').map(i => i.id), ['tea', 'lime']);
@@ -98,7 +97,6 @@ test('host declares prices while locked, until the bill is entered', () => {
   assert.throws(() => act(s, 'item.price', { prices: [{ id: 'tea', price: 1500 }] }, 'guest'), /already set/);
   s = act(s, 'item.price', { prices: [{ id: 'tea', price: 1500 }] });
   assert.equal(costs(s).estimatedTotal, 3000);
-  s = act(act(s, 'order.confirm', {}), 'order.settle', {});
   s = act(s, 'bill.set', { actualTotal: 3000, splitMode: 'equal' });
   assert.throws(() => act(s, 'item.price', { prices: [{ id: 'tea', price: 2000 }] }), /Unlock/);
 });

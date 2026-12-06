@@ -1,7 +1,7 @@
 import { h, render, Component } from '../vendor/preact.module.js';
 import htm from '../vendor/htm.module.js';
-import { CATEGORIES, GUEST_COLORS, GUEST_ANIMALS, uid, funGroup, validCode, APP_VERSION, EATSIGHTS_URL, REPO_URL, LETSIMPL_URL } from './config.js';
-import { costs, debts, activeItems, activeMenu, rankItems, searchItems, lines, payeeId, randomGuest } from './state.js';
+import { CATEGORIES, uid, funGroup, validCode, APP_VERSION, EATSIGHTS_URL, REPO_URL, LETSIMPL_URL } from './config.js';
+import { costs, debts, activeItems, activeMenu, rankItems, searchItems } from './state.js';
 import { LibrarySheet } from './library-ui.js';
 import { EsRoundSheet, EsItemSheet, ContribSettings, ResetKeySheet, AddStallSheet, sharingOn, esSource, roundFacts } from './eatsights-ui.js';
 import { Tour, tourDue } from './tour.js';
@@ -20,30 +20,7 @@ const html = htm.bind(h);
 const SPLASH = document.querySelector('.splash')?.innerHTML || '';
 const fields = event => Object.fromEntries(new FormData(event.currentTarget));
 const date = value => new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-const tag = m => m ? (m.guest ? `${GUEST_ANIMALS[m.animal]} ${m.name}` : m.name) : t('formerMember');
-const nameOf = (state, id) => tag(state.members.find(m => m.id === id));
-const swatch = (m, big) => m?.guest && html`<span class=${`swatch ${big ? 'big' : ''}`} style=${`background:${GUEST_COLORS[m.color]}`} role="img" aria-label=${m.color}></span>`;
-// Same item + note across people become one line for the waiter; who asked for what stays underneath.
-const grouped = (list, s) => {
-  const map = new Map();
-  for (const l of list) {
-    const key = `${l.itemId}|${l.note || ''}`, item = s.menu.find(i => i.id === l.itemId);
-    const g = map.get(key) || { key, name: l.name || item?.name || '', note: l.note || '', qty: 0, total: 0, who: [] };
-    g.qty += l.qty; g.total += l.qty * (l.price ?? item?.price ?? 0); g.who.push(l); map.set(key, g);
-  }
-  return [...map.values()];
-};
-const clock = at => at ? new Date(at).toLocaleTimeString('en-IN', { timeStyle: 'short' }) : '';
-const logList = (log, c) => !log?.length ? html`<p class="muted">${t('activityEmpty')}</p>` : html`<ol class="log" reversed>${[...log].reverse().map((e, i) => html`<li key=${i}><time>${clock(e.at)}</time>${t('logText', e, c)}</li>`)}</ol>`;
-class Slide extends Component {
-  state = { v: 0 };
-  render({ label, onDone, disabled }) {
-    return html`<div class="slide"><label><span class="slide-label">${label}</span><input type="range" min="0" max="100" value=${this.state.v} disabled=${disabled} aria-label=${label}
-      onInput=${e => this.setState({ v: Number(e.currentTarget.value) })}
-      onChange=${e => { const done = Number(e.currentTarget.value) >= 95; this.setState({ v: 0 }); if (done) onDone(); }}/></label>
-      <button type="button" class="quiet" disabled=${disabled} onClick=${onDone}>${t('slideTap')}</button></div>`;
-  }
-}
+const nameOf = (state, id) => state.members.find(m => m.id === id)?.name || t('formerMember');
 const leader = (label, value, cls = '') => html`<div class=${`leader ${cls}`}><span>${label}</span><span class="dots" aria-hidden="true"></span><strong class="amount">${value}</strong></div>`;
 const heading = (title, description) => html`<div class="section-heading"><h1>${title}</h1>${description && html`<p>${description}</p>`}</div>`;
 // Receipts are paper: Courier Prime, ink black, perforated edges. Never inverted.
@@ -156,9 +133,7 @@ class App extends Component {
       const key = x => x ? `${x.upi}:${x.byId}` : '';
       const mine = view.state?.upiProposals?.find(x => x.forId === view.identity.id);
       const fresh = mine && key(mine) !== key(previous?.upiProposals?.find(x => x.forId === view.identity.id));
-      this.setState({ view, ...(!lockedNow && fresh && !this.state.sheet ? { sheet: { kind: 'upiApprove' } } : {}) });
-      // Settling up takes over every phone: Pay is what everyone needs next.
-      if (previous && view.state && previous.group.status !== 'settling' && view.state.group.status === 'settling' && previous.round.id === view.state.round.id) setTimeout(() => this.go('costs'), 0);
+      this.setState({ view, ...(lockedNow ? { sheet: { kind: 'locked' } } : fresh && !this.state.sheet ? { sheet: { kind: 'upiApprove' } } : {}) });
       this.applyTheme(view.preferences.theme);
       // A round finished in this group (on any member's device): count it and,
       // when the rules allow, ask once for a chai. Never while another sheet is open.
@@ -277,8 +252,8 @@ class App extends Component {
   }
   // Payer side: the orderer has no UPI ID yet. Scan their UPI QR; they approve it.
   upiScanCard(v) {
-    const s = v.state, c = s.group.currency, payee = s.members.find(m => m.id === payeeId(s));
-    if (!payee || payee.id === v.identity.id || payee.upi || !upiCurrency(c) || s.group.status !== 'settling') return null;
+    const s = v.state, c = s.group.currency, payee = s.members.find(m => m.id === s.group.ordererId);
+    if (!payee || payee.id === v.identity.id || payee.upi || !upiCurrency(c)) return null;
     const waiting = s.upiProposals?.some(x => x.forId === payee.id);
     return html`<aside class="banner info scan-upi" aria-labelledby="scan-upi-title"><${Icon} name="rupee"/><div><h3 id="scan-upi-title">${t('upiScanTitle', payee.name)}</h3>
       <p>${t(waiting ? 'upiScanWaiting' : 'upiScanBody', payee.name)}</p>
@@ -297,19 +272,18 @@ class App extends Component {
   }
   roundReceipt(v, round, { live }) {
     const s = v.state, me = v.identity.id;
-    const payee = { name: tag(round.members.find(m => m.id === round.ordererId)),
+    const payee = { name: round.members.find(m => m.id === round.ordererId)?.name || t('formerMember'),
       upi: (live && s?.members.find(m => m.id === round.ordererId)?.upi) || round.members.find(m => m.id === round.ordererId)?.upi };
     return receipt(html`<p class="r-strong">${date(round.date)}</p><p>${round.menuName || ''}</p><p>${t('orderer')}: ${payee.name}</p><p class="r-gap"></p>
       <ul class="r-people">${round.amounts.filter(p => p.owed || round.picks.some(pick => pick.memberId === p.id)).map(person => {
         const paid = !!round.payments[person.id];
         const control = person.id === round.ordererId ? html`<span class="r-note">${t('ownShare')}</span>`
-          : live && (round.ordererId === me || (round.members.find(m => m.id === round.ordererId)?.guest && s?.group.ordererId === me)) ? html`<button class=${paid ? 'stamp' : 'r-button'} aria-pressed=${paid} onClick=${() => this.action('history.payment', { roundId: round.id, id: person.id, paid: !paid })}>${t(paid ? 'paid' : 'unpaid')}</button>`
+          : live && round.ordererId === me ? html`<button class=${paid ? 'stamp' : 'r-button'} aria-pressed=${paid} onClick=${() => this.action('history.payment', { roundId: round.id, id: person.id, paid: !paid })}>${t(paid ? 'paid' : 'unpaid')}</button>`
           : paid ? html`<span class="stamp">${t('paid')}</span>`
           : person.id === me ? this.payAction(v, { payee, amount: person.owed, currency: round.currency, group: s?.group.name || '' }) : '';
         return html`<li key=${person.id}>${leader(person.name, money(person.owed, round.currency))}<span class="r-pay">${control}</span></li>`;
       })}</ul>
-      <p class="r-rule" aria-hidden="true"></p>${leader(t('finalTotal'), money(round.actualTotal ?? round.estimatedTotal, round.currency), 'r-strong')}
-      ${round.log?.length > 0 && html`<details class="breakdown"><summary>${t('activity')} (${round.log.length})</summary>${logList(round.log, round.currency)}</details>`}`, round.id);
+      <p class="r-rule" aria-hidden="true"></p>${leader(t('finalTotal'), money(round.actualTotal ?? round.estimatedTotal, round.currency), 'r-strong')}`, round.id);
   }
   lobby(v) {
     const s = v.state, host = v.role === 'host';
@@ -321,19 +295,14 @@ class App extends Component {
       ${host && !v.roomReady && html`<p class="banner warning"><${Icon} name="alert"/>${t('codeUnavailable')}</p>`}
       <section><h2>${t('members')}</h2>
         ${s.members.length === 1 && html`<p>${t('alone')}</p>`}
-        <button onClick=${() => this.open({ kind: 'guest', draft: randomGuest(s) })}><${Icon} name="plus"/>${t('addPerson')}</button>
-        <ul class="people tree">${s.members.filter(m => m.id === s.group.hostId).map(function node(m) {
-          const online = m.online && (host || v.hostOnline), me = v.identity.id;
-          const kids = s.members.filter(k => k.id !== s.group.hostId && (k.guest ? k.via === m.id : m.id === s.group.hostId));
-          const canEdit = host ? m.id !== s.group.hostId : m.guest && m.via === me;
-          return html`<li key=${m.id}><div class="avatar" aria-hidden="true">${m.guest ? GUEST_ANIMALS[m.animal] : [...m.name][0]}</div><div class="person-detail"><strong>${swatch(m)}${m.name} ${m.id === me ? t('you') : ''}</strong>
-            ${m.guest && html`<small>${t('addedBy', nameOf(s, m.via))}</small>`}
+        <ul class="people">${s.members.map(m => {
+          const online = m.online && (host || v.hostOnline);
+          return html`<li key=${m.id}><div class="avatar" aria-hidden="true">${[...m.name][0]}</div><div class="person-detail"><strong>${m.name} ${m.id === v.identity.id ? t('you') : ''}</strong>
             ${(m.id === s.group.hostId || m.id === s.group.ordererId) && html`<div class="role-tags">${m.id === s.group.hostId && html`<span class="tag">${t('host')}</span>`}${m.id === s.group.ordererId && html`<span class="tag">${t('orderer')}</span>`}</div>`}</div>
-            ${m.guest ? html`<button onClick=${() => { this.setState({ actingFor: m.id }); this.go('picks'); }}>${t('orderAs', m.name)}</button>` : html`<span class=${`presence ${online ? 'online' : ''}`} role="img" aria-label=${t(online ? 'online' : 'offline')}></span>`}
-            ${canEdit && html`<button class="icon-button" aria-label=${`${t('edit')} ${m.name}`} onClick=${() => this.open({ kind: 'member', member: m })}><${Icon} name="dots"/></button>`}
-            ${kids.length > 0 && html`<ul class="branch">${kids.map(node.bind(this))}</ul>`}
+            <span class=${`presence ${online ? 'online' : ''}`} role="img" aria-label=${t(online ? 'online' : 'offline')}></span>
+            ${host && m.id !== s.group.hostId && html`<button class="icon-button" aria-label=${`${t('edit')} ${m.name}`} onClick=${() => this.open({ kind: 'member', member: m })}><${Icon} name="dots"/></button>`}
           </li>`;
-        }, this)}</ul>
+        })}</ul>
         ${host && s.group.ordererId !== s.group.hostId && html`<button onClick=${() => this.action('orderer.set', { id: s.group.hostId })}>${t('hostOrders')}</button>`}
       </section>
       <button class="primary full" onClick=${() => this.go(s.picks.some(p => p.memberId === v.identity.id) || s.menu.length ? 'picks' : 'menu')}>${t('goMenu')}</button>
@@ -371,17 +340,14 @@ class App extends Component {
       })}
     </section>`;
   }
-  // The guest profile this phone is currently ordering for, if any.
-  forId(v) { const g = v.state.members.find(m => m.id === this.state.actingFor && m.guest); return g?.id; }
   picks(v) {
-    const s = v.state, locked = s.group.status !== 'open', all = activeItems(s), fid = this.forId(v), who = fid || v.identity.id;
+    const s = v.state, locked = s.group.status !== 'open', all = activeItems(s);
     const items = searchItems(rankItems(s, all), this.state.query);
-    const myPicks = s.picks.filter(p => p.memberId === who);
+    const myPicks = s.picks.filter(p => p.memberId === v.identity.id);
     return html`<section>${heading(t('picks'))}
-      ${fid && html`<div class="banner info acting" role="status"><span>${swatch(s.members.find(m => m.id === fid))}${t('actingBanner', nameOf(s, fid))}</span><button class="quiet" onClick=${() => { this.setState({ actingFor: null }); this.go('lobby'); }}>${t('actingDone')}</button></div>`}
       ${locked && html`<p class="banner warning"><${Icon} name="lock"/>${t('lockedPicks')}</p>`}
       ${all.length > 0 && html`<button class="quiet surprise" disabled=${locked} onClick=${() => { this.open({ kind: 'shuffle' }); this.props.store.suggest(matchMedia('(prefers-reduced-motion: reduce)').matches); }}><${Icon} name="dice"/>${t('undecided')}</button>`}
-      ${activeMenu(s) && html`<form class="quick-add" onSubmit=${e => { e.preventDefault(); const form = e.currentTarget, text = fields(e).item; this.run(async () => { if (await this.props.store.quickAdd(text, fid)) { form.reset(); this.props.store.toast(t('quickAdded')); } }); }}><label class="sr-only" for="quick-item">${t('quickAddLabel')}</label><input id="quick-item" name="item" required maxlength="70" autocomplete="off" enterkeyhint="done" placeholder=${t('quickAddPlaceholder')} disabled=${locked}/><button disabled=${locked}><${Icon} name="plus"/>${t('quickAdd')}</button></form>`}
+      ${activeMenu(s) && html`<form class="quick-add" onSubmit=${e => { e.preventDefault(); const form = e.currentTarget, text = fields(e).item; this.run(async () => { if (await this.props.store.quickAdd(text)) { form.reset(); this.props.store.toast(t('quickAdded')); } }); }}><label class="sr-only" for="quick-item">${t('quickAddLabel')}</label><input id="quick-item" name="item" required maxlength="70" autocomplete="off" enterkeyhint="done" placeholder=${t('quickAddPlaceholder')} disabled=${locked}/><button disabled=${locked}><${Icon} name="plus"/>${t('quickAdd')}</button></form>`}
       ${all.length > 0 && this.search(items.length)}
       ${all.length > 0 && !items.length && html`<p>${t('noMatches')}</p>`}
       ${!all.length && html`<${Empty} text=${t('emptyMenu')} icon="menu"><button onClick=${() => this.go('menu')}>${t('menu')}</button><//>`}
@@ -389,98 +355,68 @@ class App extends Component {
         const pick = myPicks.find(p => p.itemId === item.id), qty = pick?.qty || 0;
         return html`<article key=${item.id} class=${`pick-row ${qty ? 'selected' : ''}`}>
           ${leader(html`<button class="item-name" disabled=${locked} onClick=${() => this.open({ kind: 'note', item })} aria-label=${t('addNote', item.name)}>${item.name}</button>`, item.price === 0 ? t('priceUnset') : money(item.price, s.group.currency))}
-          <div class="row"><button class=${`note-button ${pick?.note ? 'has-note' : ''}`} disabled=${locked} aria-label=${pick?.note ? t('editNoteFor', item.name, pick.note) : t('addNote', item.name)} onClick=${() => this.open({ kind: 'note', item })}><${Icon} name="note" size=${20}/><span>${pick?.note || t('noteShort')}</span></button><div class="stepper"><button aria-label=${t('removeOne', item.name)} disabled=${locked || !qty} onClick=${() => this.props.store.changePick(item.id, -1, fid)}><${Icon} name="minus"/></button><output aria-label=${t('quantity', item.name, qty)} aria-live="polite">${qty}</output><button aria-label=${t('addOne', item.name)} disabled=${locked || qty === 99} onClick=${() => this.props.store.changePick(item.id, 1, fid)}><${Icon} name="plus"/></button></div></div>
+          <div class="row"><button class=${`note-button ${pick?.note ? 'has-note' : ''}`} disabled=${locked} aria-label=${pick?.note ? t('editNoteFor', item.name, pick.note) : t('addNote', item.name)} onClick=${() => this.open({ kind: 'note', item })}><${Icon} name="note" size=${20}/><span>${pick?.note || t('noteShort')}</span></button><div class="stepper"><button aria-label=${t('removeOne', item.name)} disabled=${locked || !qty} onClick=${() => this.props.store.changePick(item.id, -1)}><${Icon} name="minus"/></button><output aria-label=${t('quantity', item.name, qty)} aria-live="polite">${qty}</output><button aria-label=${t('addOne', item.name)} disabled=${locked || qty === 99} onClick=${() => this.props.store.changePick(item.id, 1)}><${Icon} name="plus"/></button></div></div>
         </article>`;
       })}
-      ${myPicks.length > 0 && html`<div class="total-bar">${leader(t('subtotal'), money(costs(s).people.find(p => p.id === who)?.subtotal || 0, s.group.currency))}</div>`}
+      ${myPicks.length > 0 && html`<div class="total-bar">${leader(t('subtotal'), money(costs(s).people.find(p => p.id === v.identity.id)?.subtotal || 0, s.group.currency))}</div>`}
     </section>`;
   }
   order(v) {
-    const s = v.state, totals = costs(s), me = v.identity.id, orderer = s.group.ordererId === me, c = s.group.currency, status = s.group.status;
-    const batches = [...new Set(s.round.ordered.map(l => l.batch))];
-    const fixable = batch => orderer && status !== 'settling' && (batch > 0 || status === 'locked');
-    const readout = (list, batch) => html`<ul class="readout">${grouped(list, s).map(g => html`<li key=${g.key}>${leader(html`<span class="big">${g.qty} × ${g.name}${g.note && ` — ${g.note}`}</span>`, money(g.total, c))}
-      <div class="who">${g.who.map(l => fixable(batch) ? html`<button class="chip" onClick=${() => this.open({ kind: 'fix', batch, memberId: l.memberId, itemId: l.itemId })}>${nameOf(s, l.memberId)} ×${l.qty}</button>` : html`<span class="chip">${nameOf(s, l.memberId)} ×${l.qty}</span>`)}</div></li>`)}</ul>`;
+    const s = v.state, totals = costs(s), orderer = s.group.ordererId === v.identity.id, c = s.group.currency;
+    const lines = activeItems(s).map(item => [item, s.picks.filter(p => p.itemId === item.id).reduce((n, p) => n + p.qty, 0)]).filter(([, qty]) => qty);
     return html`<section>${heading(t('order'))}
-      ${status === 'settling' && html`<p class="banner warning"><${Icon} name="rupee"/><span>${t('settlingBanner')}</span><button class="quiet" onClick=${() => this.go('costs')}>${t('costs')}</button></p>`}
-      ${batches.length > 0 && html`<section><h2>${t('orderedTitle')}</h2>${batches.map(n => html`<div class="batch-card" key=${n}><h3>${t('orderedBatch', n)}</h3>${readout(s.round.ordered.filter(l => l.batch === n), n)}</div>`)}</section>`}
-      ${status !== 'settling' && html`<section><h2>${t('queueTitle', s.round.batch)}${status === 'locked' && html` · <span class="tag"><${Icon} name="lock" size=${14}/> ${t('preparedTag')}</span>`}</h2>
-        ${!s.picks.length ? html`<p>${t('queueEmpty')}</p>`
-          : status === 'locked' ? html`<p class="muted">${t(orderer ? 'readoutHelp' : 'preparedNote')}</p>${readout(s.picks.map(p => ({ ...p, price: s.menu.find(i => i.id === p.itemId)?.price || 0 })), 0)}`
-          : html`<ul class="pile">${s.picks.map(p => html`<li key=${`${p.memberId}:${p.itemId}:${p.qty}:${p.note}`}>${leader(`${nameOf(s, p.memberId)} · ${p.qty} × ${s.menu.find(i => i.id === p.itemId)?.name}${p.note ? ` (${p.note})` : ''}`, money(p.qty * (s.menu.find(i => i.id === p.itemId)?.price || 0), c))}</li>`)}</ul>`}
-        ${!orderer && status === 'open' && html`<p class="muted">${t('queueHelp')}</p>`}
-        ${orderer && status === 'open' && html`<${Slide} label=${t('slidePrepare')} disabled=${!s.picks.length} onDone=${() => this.action('order.lock', {})}/>`}
-        ${orderer && status === 'locked' && html`<${Slide} label=${t('slideTook')} onDone=${() => this.action('order.confirm', {}, t('batchOrdered'))}/><button class="quiet" onClick=${() => this.action('order.unlock', {})}><${Icon} name="unlock"/>${t('backToQueue')}</button>`}
-        ${orderer && status === 'open' && !s.picks.length && s.round.ordered.length > 0 && html`<${Slide} label=${t('slideSettle')} onDone=${() => this.action('order.settle', {})}/>`}
-      </section>`}
-      <div class="total-bar">${leader(t('estimated'), money(totals.estimatedTotal, c), 'r-strong')}</div>
-      <div class="actions"><button class="outbound" disabled=${!s.picks.length} onClick=${() => this.copy(orderText(s), t('orderCopied'))}><${Icon} name="copy"/>${t('copyOrder')}</button></div>
-      <details class="breakdown"><summary>${t('activity')} (${s.log.length})</summary>${logList(s.log, c)}</details>
+      ${this.upiScanCard(v)}
+      ${receipt(html`<p class="r-strong">${s.group.name}</p><p>${activeMenu(s)?.name || ''}</p>${s.group.status === 'locked' && html`<p class="r-strong">${t('locked')}</p>`}<p class="r-gap"></p>
+        ${!lines.length && html`<p>${t('noPicks')}</p>`}
+        ${lines.map(([item, qty]) => html`${leader(`${item.name} x ${qty}`, money(qty * item.price, c))}${itemNotes(s, item.id).map(n => html`<p class="r-item-note">- ${n}</p>`)}`)}
+        <p class="r-rule" aria-hidden="true"></p>${leader(t('estimated'), money(totals.estimatedTotal, c), 'r-strong')}
+        <p class="r-gap"></p><p>${t('orderer')}: ${nameOf(s, s.group.ordererId)}</p>`)}
+      ${s.picks.length > 0 && html`<details class="breakdown"><summary>${t('perPerson')}</summary>${s.members.map(person => {
+        const picks = s.picks.filter(p => p.memberId === person.id);
+        return picks.length > 0 && html`<section key=${person.id}><h3>${person.name}</h3><ul class="plain-list">${picks.map(p => html`<li>${p.qty} × ${s.menu.find(i => i.id === p.itemId)?.name}${p.note && html`<small>${p.note}</small>`}</li>`)}</ul></section>`;
+      })}</details>`}
+      <div class="actions two order-actions"><button class="outbound" disabled=${!s.picks.length} onClick=${() => this.copy(orderText(s), t('orderCopied'))}><${Icon} name="copy"/>${t('copyOrder')}</button>
+        ${orderer && (s.group.status === 'open' ? html`<button class="primary" disabled=${!s.picks.length} onClick=${() => this.action('order.lock', {})}><${Icon} name="lock"/>${t('lock')}</button>` : html`<button class="primary" onClick=${() => this.go('costs')}>${t('enterBill')}</button>`)}</div>
+      ${orderer && s.group.status === 'locked' && html`<button class="quiet" onClick=${() => this.confirm(t('unlockConfirm'), t('unlock'), () => this.action('order.unlock', {}))}><${Icon} name="unlock"/>${t('unlock')}</button>`}
     </section>`;
   }
-  payDeck(v, payee, totals, canMark) {
-    const s = v.state, c = s.group.currency, me = v.identity.id;
-    if (!upiCurrency(c)) return null;
-    const debtors = totals.people.filter(p => p.participating && p.id !== payee.id && p.due > 0);
-    if (!debtors.length) return html`<p class="banner info"><${Icon} name="check"/><span>${t('payAllDone')}</span></p>`;
-    const idx = Math.min(this.state.payIdx || 0, debtors.length - 1), person = debtors[idx], m = s.members.find(x => x.id === person.id);
-    const links = payee.upi && upiLinks({ vpa: payee.upi, name: payee.name, amount: person.due, note: t('payNoteText', s.group.name) });
-    const go = d => this.setState({ payIdx: Math.max(0, Math.min(debtors.length - 1, idx + d)) });
-    return html`<section class="pay-deck" aria-label=${t('payDeckTitle')}><h2>${t('payDeckTitle')}</h2>
-      <div class="pay-chips">${debtors.map((p, i) => html`<button key=${p.id} class=${`chip ${i === idx ? 'active' : ''}`} aria-pressed=${i === idx} onClick=${() => this.setState({ payIdx: i })}>${nameOf(s, p.id)} · ${money(p.due, c)}</button>`)}</div>
-      <div class="pay-card" onTouchStart=${e => { this.swipeX = e.changedTouches[0].clientX; }} onTouchEnd=${e => { const dx = e.changedTouches[0].clientX - this.swipeX; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); }}>
-        <p>${swatch(m)}<strong>${nameOf(s, person.id)}</strong></p><p class="pay-amount amount">${money(person.due, c)}</p><p>${t('payOwes', tag(m), tag(payee))}</p>
-        ${links ? html`<${QR} key=${person.id} text=${links.generic}/>` : html`<p class="banner warning"><${Icon} name="alert"/><span>${t('payNoUpi', tag(payee))}</span></p>`}
-        <div class="actions two"><button disabled=${idx === 0} onClick=${() => go(-1)}>← ${t('payPrev')}</button><button disabled=${idx === debtors.length - 1} onClick=${() => go(1)}>${t('payNext')} →</button></div>
-        ${links && person.id === me && html`<a class="button primary" href=${links.generic}>${t('payApp')}</a>`}
-        ${canMark && html`<button class="primary" onClick=${() => this.action('payment.set', { id: person.id, paid: true })}>${t('markReceived', tag(m))}</button>`}
-      </div></section>`;
-  }
   costs(v) {
-    const s = v.state, totals = costs(s), me = v.identity.id, orderer = s.group.ordererId === me, settling = s.group.status === 'settling', c = s.group.currency;
-    const pricer = orderer || s.group.hostId === me;
-    const payee = s.members.find(m => m.id === payeeId(s)) || s.members.find(m => m.id === s.group.ordererId);
-    const canMark = settling && (payee.id === me || (payee.guest && orderer));
-    const ordered = activeItems(s).filter(item => lines(s).some(l => l.itemId === item.id));
+    const s = v.state, totals = costs(s), orderer = s.group.ordererId === v.identity.id, locked = s.group.status === 'locked', c = s.group.currency;
+    const pricer = orderer || s.group.hostId === v.identity.id;
+    const ordered = activeItems(s).filter(item => s.picks.some(p => p.itemId === item.id));
     const priceRows = pricer ? ordered : ordered.filter(item => item.price === 0);
-    const pricesOpen = priceRows.length > 0 && (!settling || s.round.actualTotal === null);
+    const pricesOpen = priceRows.length > 0 && (!locked || s.round.actualTotal === null);
+    const ordererMember = s.members.find(m => m.id === s.group.ordererId);
     const payment = person => {
-      const marked = !!s.round.payments[person.id], paid = marked && person.due === 0;
-      if (person.id === payee.id) return html`<span class="r-note">${t('ownShare')}</span>`;
+      const paid = !!s.round.payments[person.id];
+      if (person.id === s.group.ordererId) return html`<span class="r-note">${t('ownShare')}</span>`;
       if (!person.participating) return html`<span class="r-note">—</span>`;
-      if (!settling) return '';
-      if (canMark) return html`<button class=${paid ? 'stamp' : 'r-button'} aria-pressed=${marked} aria-label=${`${person.name}: ${paid ? 'paid' : 'not paid'}`} onClick=${() => this.action('payment.set', { id: person.id, paid: !marked })}>${paid ? t('paid') : marked ? t('owesMore', money(person.due, c)) : t('unpaid')}</button>`;
-      if (paid) return html`<span class="stamp">${t('paid')}</span>`;
-      if (person.id === me) return this.payAction(v, { payee, amount: person.due, currency: c, group: s.group.name, estimate: s.round.actualTotal === null }) || '';
-      return '';
+      if (!orderer && locked && !paid && person.id === v.identity.id) return this.payAction(v, { payee: ordererMember, amount: person.owed, currency: c, group: s.group.name, estimate: s.round.actualTotal === null }) || '';
+      if (orderer && locked) return html`<button class=${paid ? 'stamp' : 'r-button'} aria-pressed=${paid} aria-label=${`${person.name}: ${paid ? 'paid' : 'not paid'}`} onClick=${() => this.action('payment.set', { id: person.id, paid: !paid })}>${t(paid ? 'paid' : 'unpaid')}</button>`;
+      return paid ? html`<span class="stamp">${t('paid')}</span>` : '';
     };
     return html`<section>${heading(t('costs'))}
       ${this.upiScanCard(v)}
-      ${orderer && !settling && (s.group.status === 'open' && !s.picks.length && s.round.ordered.length
-        ? html`<${Slide} label=${t('slideSettle')} onDone=${() => this.action('order.settle', {})}/>`
-        : html`<p class="banner warning"><${Icon} name="lock"/><span>${t(s.picks.length ? 'settleNeeds' : 'settleNothing')}</span></p>`)}
-      ${settling && html`<p class="banner warning"><${Icon} name="rupee"/><span>${t('settlingBanner')}</span></p>`}
-      ${settling && this.payDeck(v, payee, totals, canMark)}
-      ${orderer && settling && html`<label>${t('payeeLabel')}<select name="payee" value=${payee.id} disabled=${Object.keys(s.round.payments).length > 0} onChange=${e => this.run(() => this.action('payee.set', { id: e.currentTarget.value }))}>${s.members.map(m => html`<option value=${m.id}>${tag(m)}</option>`)}</select><small>${t('payeeHelp')}</small></label>`}
+      ${orderer && locked && upiCurrency(c) && !ordererMember?.upi && html`<div class="banner info"><${Icon} name="rupee"/><span>${t('payAddOwn')}</span><button class="quiet" onClick=${() => this.go('settings')}>${t('payAddOwnAction')}</button></div>`}
       ${pricesOpen && html`<form class="stack price-form" key=${`prices-${s.round.id}-${s.group.version}`} onSubmit=${e => { e.preventDefault(); const f = fields(e); this.run(() => this.action('item.price', { prices: priceRows.map(item => ({ id: item.id, price: cents(f[`price-${item.id}`]) })) }, t('pricesSaved'))); }}>
         <h2>${t(pricer ? 'itemPrices' : 'itemPricesMissing')}</h2><p class="muted">${t(pricer ? 'itemPricesHelp' : 'itemPricesMissingHelp')}</p>
         ${priceRows.map(item => html`<label key=${item.id}>${item.name}<input name=${`price-${item.id}`} type="number" inputmode="decimal" min="0" max="1000000" step="0.01" placeholder="0" defaultValue=${item.price ? item.price / 100 : ''}/></label>`)}
         <button>${t('savePrices')}</button>
       </form>`}
-      ${orderer && settling && html`<form class="stack bill-form" key=${s.round.id} onSubmit=${e => { e.preventDefault(); const f = fields(e); this.run(() => this.action('bill.set', { actualTotal: String(f.bill || '').trim() === '' ? null : cents(f.bill), splitMode: f.split }, t(String(f.bill || '').trim() === '' ? 'billFromMenu' : 'billSaved'))); }}>
-        <label>${t('bill', c)}<input name="bill" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" defaultValue=${s.round.actualTotal === null ? '' : (s.round.actualTotal / 100).toFixed(2)}/><small>${t('billHelp')}</small></label>
-        <label>${t('split')}<select name="split" defaultValue=${s.round.splitMode}><option value="equal">${t('splitEqual')}</option><option value="proportional">${t('splitProportional')}</option></select></label>
-        <button>${t('saveBill')}</button>
+      ${orderer && html`<form class="stack bill-form" key=${s.round.id} onSubmit=${e => { e.preventDefault(); const f = fields(e); this.run(() => this.action('bill.set', { actualTotal: String(f.bill || '').trim() === '' ? null : cents(f.bill), splitMode: f.split }, t(String(f.bill || '').trim() === '' ? 'billFromMenu' : 'billSaved'))); }}>
+        ${!locked && html`<p class="banner warning"><${Icon} name="lock"/>${t('lockFirst')}</p>`}
+        <label>${t('bill', c)}<input name="bill" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" defaultValue=${s.round.actualTotal === null ? '' : (s.round.actualTotal / 100).toFixed(2)} disabled=${!locked}/><small>${t('billHelp')}</small></label>
+        <label>${t('split')}<select name="split" defaultValue=${s.round.splitMode} disabled=${!locked}><option value="equal">${t('splitEqual')}</option><option value="proportional">${t('splitProportional')}</option></select></label>
+        <button disabled=${!locked}>${t('saveBill')}</button>
       </form>`}
       ${receipt(html`<p class="r-strong">${s.group.name}</p><p class="r-gap"></p>
         ${leader(t('estimated'), money(totals.estimatedTotal, c))}
-        ${s.round.actualTotal !== null ? leader(t('actual'), money(s.round.actualTotal, c), 'r-strong') : html`<p>${t(settling ? 'billIsMenu' : 'actualNotEntered')}</p>`}
+        ${s.round.actualTotal !== null ? leader(t('actual'), money(s.round.actualTotal, c), 'r-strong') : html`<p>${t(locked ? 'billIsMenu' : 'actualNotEntered')}</p>`}
         <p class="r-rule single" aria-hidden="true"></p>
-        <ul class="r-people">${totals.people.filter(p => p.participating || p.id === payee.id).map(person => html`<li key=${person.id}>${leader(nameOf(s, person.id), money(person.owed, c))}<span class="r-pay">${payment(person)}</span></li>`)}</ul>
+        <ul class="r-people">${totals.people.map(person => html`<li key=${person.id}>${leader(person.name, money(person.owed, c))}<span class="r-pay">${payment(person)}</span></li>`)}</ul>
         <p class="r-rule" aria-hidden="true"></p>
         <div class="r-total"><span>${t('finalTotal')}</span><strong>${money(totals.actualTotal, c)}</strong></div>`)}
-      ${orderer && settling && html`<button class="primary full" onClick=${() => this.confirm(t('finishConfirm'), t('finish'), () => this.finishRound(s))}>${t('finish')}</button>
-        <button class="quiet" onClick=${() => this.confirm(t('reopenConfirm'), t('reopen'), () => this.action('order.unlock', {}))}><${Icon} name="unlock"/>${t('reopen')}</button>`}
+      ${orderer && locked && html`<button class="primary full" onClick=${() => this.confirm(t('finishConfirm'), t('finish'), () => this.finishRound(s))}>${t('finish')}</button>`}
     </section>`;
   }
   history(v) {
@@ -578,7 +514,7 @@ class App extends Component {
     // tests: prompts.js). Nothing is sent without "Send".
     const v = this.state.view, store = this.props.store;
     const soldOut = this.soldOutToday(v).map(id => s.menu.find(i => i.id === id)?.name).filter(Boolean);
-    const items = activeItems(s).filter(item => lines(s).some(p => p.itemId === item.id)).map(item => ({ name: item.name, price: item.price, category: item.category,
+    const items = activeItems(s).filter(item => s.picks.some(p => p.itemId === item.id)).map(item => ({ name: item.name, price: item.price, category: item.category,
       before: es.items.find(x => x.name.toLowerCase() === item.name.toLowerCase())?.price }));
     const facts = sharingOn(v) ? await roundFacts(es, items.map(i => i.name)) : [];
     const { plan, history } = planRound({ isOrderer: s.group.ordererId === v.identity.id, sharing: sharingOn(v), source: es,
@@ -621,7 +557,7 @@ class App extends Component {
       })}/>`;
     if (p.kind === 'esItem') {
       const item = p.item, sold = this.soldOutToday(v).includes(item.id);
-      return html`<${EsItemSheet} item=${item} soldOut=${sold} onClose=${close} onPick=${() => submit(() => store.changePick(item.id, 1, this.forId(v)))}
+      return html`<${EsItemSheet} item=${item} soldOut=${sold} onClose=${close} onPick=${() => submit(() => store.changePick(item.id, 1))}
         onSoldOut=${() => this.run(async () => {
           const ids = sold ? this.soldOutToday(v).filter(x => x !== item.id) : [...this.soldOutToday(v), item.id];
           await store.preferences({ soldOut: { date: new Date().toDateString(), ids } });
@@ -639,11 +575,11 @@ class App extends Component {
       <li><button onClick=${() => this.open({ kind: 'menuName' })}><${Icon} name="menu"/>${t('newMenu')}</button></li></ul><//>`;
     if (p.kind === 'saved') return html`<${Sheet} title=${t('savedMenus')} onClose=${close}>${error}<p class="muted">${t('savedHint')}</p><ul class="sheet-list">${(v.profile.saved || []).map(m => html`<li key=${m.id}><div class="menu-row">${leader(m.name, t('itemCount', m.items.length))}</div><div class="actions"><button class="primary" onClick=${() => submit(async () => { const id = await store.useSavedMenu(m.id); if (id) this.setState({ viewMenu: id, editing: false }); return !!id; })}>${t('useSaved')}</button><button class="danger" onClick=${() => this.confirm(t('deleteSavedConfirm', m.name), t('delete'), () => store.deleteSavedMenu(m.id))}><${Icon} name="trash"/>${t('delete')}</button></div></li>`)}</ul><//>`;
     if (p.kind === 'member') {
-      const m = s.members.find(x => x.id === p.member.id), host = v.role === 'host';
+      const m = s.members.find(x => x.id === p.member.id);
       if (!m) return null;
       return html`<${Sheet} title=${m.name} onClose=${close}><div class="stack">
-        ${host && !m.guest && m.id !== s.group.ordererId && html`<button onClick=${() => { close(); this.action('orderer.set', { id: m.id }); }}>${t('makeOrderer')}</button>`}
-        <button class="danger" disabled=${s.group.status !== 'open'} onClick=${() => { close(); this.confirm(m.guest ? t('removeGuest', m.name) : t('removePerson', m.name), t('remove'), () => this.action('member.remove', { id: m.id })); }}><${Icon} name="alert"/>${t('remove')}</button></div><//>`;
+        ${m.id !== s.group.ordererId && html`<button onClick=${() => { close(); this.action('orderer.set', { id: m.id }); }}>${t('makeOrderer')}</button>`}
+        <button class="danger" disabled=${s.group.status !== 'open'} onClick=${() => { close(); this.confirm(t('removePerson', m.name), t('remove'), () => this.action('member.remove', { id: m.id })); }}><${Icon} name="alert"/>${t('remove')}</button></div><//>`;
     }
     if (p.kind === 'upiScan') {
       let done = false;
@@ -681,34 +617,11 @@ class App extends Component {
         <p class="muted">${t('payDesktop')}</p><p class="muted">${t('payNote')}</p></div><//>`;
     }
     if (p.kind === 'copy') return html`<${Sheet} title=${t('selectCopy')} onClose=${close}><textarea readonly rows="8" value=${p.text} onFocus=${e => e.currentTarget.select()} autofocus></textarea><button class="primary" onClick=${close}>${t('done')}</button><//>`;
-    if (p.kind === 'guest') {
-      const d = p.draft;
-      if (!d) return null;
-      const g = { guest: true, color: d.color, animal: d.animal }, name = `${d.color[0].toUpperCase()}${d.color.slice(1)} ${d.animal[0].toUpperCase()}${d.animal.slice(1)}`;
-      return html`<${Sheet} title=${t('guestTitle')} onClose=${close}>${error}<div class="stack"><p>${t('guestHelp')}</p>
-        <div class="guest-card"><div class="emoji" aria-hidden="true">${GUEST_ANIMALS[d.animal]}</div><strong>${swatch(g, true)} ${name}</strong></div>
-        <button class="primary" onClick=${() => submit(async () => { const id = await store.addGuest(d.color, d.animal); this.setState({ actingFor: id }); this.go('picks'); })}>${t('guestAddOrder', name)}</button>
-        <button onClick=${() => this.open({ kind: 'guest', draft: randomGuest(s) })}><${Icon} name="dice"/>${t('guestReroll')}</button><//>`;
-    }
-    if (p.kind === 'fix') {
-      const list = p.batch === 0 ? s.picks : s.round.ordered;
-      const line = list.find(l => l.memberId === p.memberId && l.itemId === p.itemId && (p.batch === 0 || l.batch === p.batch));
-      if (!line) return null;
-      const items = activeItems(s), was = line.name || s.menu.find(i => i.id === line.itemId)?.name || '';
-      const send = qty => ({ batch: p.batch, memberId: p.memberId, itemId: p.itemId, qty });
-      return html`<${Sheet} title=${t('fixTitle')} onClose=${close}>${error}<form class="stack" onSubmit=${e => { e.preventDefault(); const f = fields(e); submit(() => this.action('line.fix', { ...send(Number(f.qty)), toItemId: f.item, note: f.note }, t('fixSaved'))); }}>
-        <p><strong>${nameOf(s, p.memberId)}</strong>: ${line.qty} × ${was}</p>
-        <label>${t('fixItem')}<select name="item" defaultValue=${line.itemId}>${!items.some(i => i.id === line.itemId) && html`<option value=${line.itemId}>${was} (${t('notOnMenu')})</option>`}${items.map(i => html`<option value=${i.id}>${i.name}</option>`)}</select></label>
-        <label>${t('fixQty')}<input name="qty" type="number" min="0" max="99" required defaultValue=${line.qty}/></label>
-        <label>${t('fixNote')}<textarea name="note" rows="2" maxlength="160" defaultValue=${line.note || ''}></textarea></label>
-        <button class="primary">${t('fixSave')}</button>
-        <button type="button" class="danger" onClick=${() => submit(() => this.action('line.fix', send(0), t('fixSaved')))}>${t('fixRemove')}</button>
-        <p class="muted">${t('fixHelp')}</p></form><//>`;
-    }
+    if (p.kind === 'locked') return html`<${Sheet} title=${t('order')} onClose=${close} className="lock-reveal"><${Mark} size=${48}/><div class="typed-lock" aria-hidden="true">${t('locked')}</div><div class="lock-rule" aria-hidden="true"></div><p>${t('lockHelp')}</p><button class="primary" onClick=${close}>${t('done')}</button><//>`;
     if (p.kind === 'shuffle') {
       const item = activeItems(s).find(i => i.id === v.suggested), locked = s.group.status !== 'open';
       return html`<${Sheet} title=${t('suggestion')} onClose=${close}><div class=${`shuffle-result ${v.shuffling ? 'striking' : ''}`} role="status">${item?.name || t('shuffle')}</div><p class="amount">${item ? money(item.price, s.group.currency) : ''}</p>
-        <div class="stack"><button class="primary" disabled=${!item || locked || v.shuffling} onClick=${() => submit(() => store.changePick(item.id, 1, this.forId(v)))}>${t('acceptPick')}</button><button disabled=${locked || v.shuffling} onClick=${() => store.suggest(matchMedia('(prefers-reduced-motion: reduce)').matches)}><${Icon} name="dice"/>${t('reroll')}</button></div><//>`;
+        <div class="stack"><button class="primary" disabled=${!item || locked || v.shuffling} onClick=${() => submit(() => store.changePick(item.id, 1))}>${t('acceptPick')}</button><button disabled=${locked || v.shuffling} onClick=${() => store.suggest(matchMedia('(prefers-reduced-motion: reduce)').matches)}><${Icon} name="dice"/>${t('reroll')}</button></div><//>`;
     }
     if (p.kind === 'menuName') return html`<${Sheet} title=${t(p.menu ? 'rename' : 'newMenu')} onClose=${close}>${error}<form class="stack" onSubmit=${e => { e.preventDefault(); const name = fields(e).name; submit(async () => { if (p.menu) return this.action('menu.rename', { id: p.menu.id, name }, t('menuSaved')); const id = await store.newMenu(name); if (!id) return false; this.setState({ viewMenu: id, editing: false }); return true; }); }}><label>${t('menuName')}<input name="name" required maxlength="60" defaultValue=${p.menu?.name || store.uniqueMenuName(t('menu'))} autofocus aria-describedby=${formError ? 'sheet-error' : undefined}/></label><button class="primary">${t('save')}</button></form><//>`;
     if (p.kind === 'item') {
@@ -718,9 +631,9 @@ class App extends Component {
       </form><//>`;
     }
     if (p.kind === 'note') {
-      const item = s.menu.find(i => i.id === p.item.id), fid = this.forId(v), pick = s.picks.find(pick => pick.memberId === (fid || v.identity.id) && pick.itemId === p.item.id);
+      const item = s.menu.find(i => i.id === p.item.id), pick = s.picks.find(pick => pick.memberId === v.identity.id && pick.itemId === p.item.id);
       const locked = s.group.status !== 'open' || !item || item.menuId !== s.activeMenuId;
-      return html`<${Sheet} title=${p.item.name} onClose=${close}>${error}<form class="stack" onSubmit=${e => { e.preventDefault(); const note = fields(e).note; submit(async () => { if (!pick && !await store.changePick(p.item.id, 1, fid)) return false; const ok = await store.saveNote(p.item.id, note, fid); if (ok) store.toast(t('noteSaved')); return ok; }); }}><label>${t('itemNote')}<textarea name="note" rows="3" maxlength="160" defaultValue=${pick?.note || ''} placeholder=${t('notePlaceholder')} disabled=${locked} autofocus></textarea></label>${!pick && html`<p class="muted">${t('noteAddsItem')}</p>`}<button class="primary" disabled=${locked}>${t('saveNote')}</button></form><//>`;
+      return html`<${Sheet} title=${p.item.name} onClose=${close}>${error}<form class="stack" onSubmit=${e => { e.preventDefault(); const note = fields(e).note; submit(async () => { if (!pick && !await store.changePick(p.item.id, 1)) return false; const ok = await store.saveNote(p.item.id, note); if (ok) store.toast(t('noteSaved')); return ok; }); }}><label>${t('itemNote')}<textarea name="note" rows="3" maxlength="160" defaultValue=${pick?.note || ''} placeholder=${t('notePlaceholder')} disabled=${locked} autofocus></textarea></label>${!pick && html`<p class="muted">${t('noteAddsItem')}</p>`}<button class="primary" disabled=${locked}>${t('saveNote')}</button></form><//>`;
     }
     return null;
   }

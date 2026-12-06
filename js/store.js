@@ -244,8 +244,8 @@ export class AppStore {
     } else this.notice('That room code is already registered. Close any duplicate host tab, wait a moment, then Retry. Or generate a new room code in Settings.');
   }
   intent(type, payload) {
-    return { id: uid(), type, payload, senderId: this.data.identity.id, at: Date.now(),
-      version: this.data.state?.group.version || 0, roundId: this.data.state?.round.id, batch: this.data.state?.round.batch };
+    return { id: uid(), type, payload, senderId: this.data.identity.id,
+      version: this.data.state?.group.version || 0, roundId: this.data.state?.round.id };
   }
   dispatch(type, payload) {
     return this.serial(async () => {
@@ -263,23 +263,18 @@ export class AppStore {
       return true;
     });
   }
-  // forId: a guest profile this phone is ordering for (default: yourself).
-  changePick(itemId, delta, forId) {
+  changePick(itemId, delta) {
     return this.dispatch('pick.set', state => {
-      const who = forId || this.data.identity.id, current = state.picks.find(p => p.memberId === who && p.itemId === itemId);
-      return { itemId, forId, qty: Math.max(0, Math.min(99, (current?.qty || 0) + delta)), note: current?.note || '' };
+      const current = state.picks.find(p => p.memberId === this.data.identity.id && p.itemId === itemId);
+      return { itemId, qty: Math.max(0, Math.min(99, (current?.qty || 0) + delta)), note: current?.note || '' };
     });
   }
-  saveNote(itemId, note, forId) {
+  saveNote(itemId, note) {
     return this.dispatch('pick.set', state => {
-      const current = state.picks.find(p => p.memberId === (forId || this.data.identity.id) && p.itemId === itemId);
+      const current = state.picks.find(p => p.memberId === this.data.identity.id && p.itemId === itemId);
       if (!current) throw new Error('Add this item to your picks before saving a note.');
-      return { itemId, forId, qty: current.qty, note };
+      return { itemId, qty: current.qty, note };
     });
-  }
-  addGuest(color, animal) {
-    const id = uid();
-    return this.dispatch('guest.add', { id, color, animal }).then(() => id);
   }
   async applyHost(intent) {
     const savedData = copy(this.data);
@@ -561,7 +556,7 @@ export class AppStore {
     return (await this.importMenu(saved.items.map((item, n) => ({ ...item, popularity: Math.max(1, 100 - n) })), { title: saved.name })).menuId;
   }
   // One line adds the item to the round's menu for everyone and picks one for you.
-  async quickAdd(text, forId) {
+  async quickAdd(text) {
     const item = parseQuickItem(text);
     if (!item) throw new Error('Type an item name, like Samosa 15.');
     const state = this.view().state;
@@ -570,7 +565,7 @@ export class AppStore {
     const same = state.menu.find(i => i.menuId === menuId && i.name.normalize('NFKC').toLowerCase() === item.name.normalize('NFKC').toLowerCase());
     const id = same?.id || uid();
     if (!same && !await this.dispatch('menu.upsert', { id, menuId, ...item })) return false;
-    return this.changePick(id, 1, forId);
+    return this.changePick(id, 1);
   }
   // Wipe this device's group (menus, picks, history, members) and host a
   // brand-new one with the basic menu. Identity and preferences are kept.
